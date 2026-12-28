@@ -8,7 +8,7 @@ export default function StickerNavigation() {
   const { auth } = useGlobalContext();
 
   return (
-    <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
+    <Box sx={{ display: "flex", alignItems: "center" }}>
       <Button
         component={auth ? Link : "button"}
         href={auth ? "/MyFolder" : undefined}

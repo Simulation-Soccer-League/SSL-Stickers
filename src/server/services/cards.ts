@@ -16,6 +16,7 @@ export type OriginalCard = {
   api_id: string | null;
   season: number | null;
   team: string | null;
+  variant: string | null;
 };
 
 type OriginalRow = Omit<OriginalCard, "cardtype"> & { cardtype: number | null } & RowDataPacket;
@@ -37,7 +38,7 @@ export const pick = <T>(items: readonly T[]): T => items[randomInt(items.length)
 // Approved original cards grouped by cardtype value.
 export async function approvedCardsByRarity(db: PoolConnection): Promise<Map<number, OriginalCard[]>> {
   const rows = await query<OriginalRow>(
-    "SELECT id, created_at, updated_at, name, cardtype, approved, api_id, season, team FROM original_cards WHERE approved = TRUE",
+    "SELECT id, created_at, updated_at, name, cardtype, approved, api_id, season, team, variant FROM original_cards WHERE approved = TRUE",
     [],
     db,
   );

@@ -31,12 +31,14 @@ import { AdvancedImage, lazyload, placeholder } from "@cloudinary/react";
 import { motion } from "motion/react";
 
 import { FactoryPack, TradeCardOptions } from "../api/UserCardApi.ts";
+import { cardDisplayName } from "../lib/cardName.ts";
 import { cld } from "../lib/cloudinary.ts";
 
-type Rarity = "Bronze" | "Silver" | "Gold" | "Diamond";
+type Rarity = "Common" | "Uncommon" | "Rare" | "Epic" | "Legendary";
 
 type CardItem = {
   card_name: string;
+  variant: string | null;
   season: number;
   api_id: string;
   uuid: string;
@@ -59,54 +61,67 @@ type ExchangePhase = "idle" | "dissolving" | "processing" | "revealing";
 
 const exchangeOptions: ExchangeOption[] = [
   {
-    id: "bronze-for-bronze",
-    inputRarity: "Bronze",
+    id: "common-for-common",
+    inputRarity: "Common",
     inputCount: 2,
-    outputRarity: "Bronze",
+    outputRarity: "Common",
   },
   {
-    id: "bronze-for-silver",
-    inputRarity: "Bronze",
+    id: "common-for-uncommon",
+    inputRarity: "Common",
     inputCount: 5,
-    outputRarity: "Silver",
+    outputRarity: "Uncommon",
   },
   {
-    id: "silver-for-silver",
-    inputRarity: "Silver",
+    id: "uncommon-for-uncommon",
+    inputRarity: "Uncommon",
     inputCount: 2,
-    outputRarity: "Silver",
+    outputRarity: "Uncommon",
   },
   {
-    id: "silver-for-gold",
-    inputRarity: "Silver",
+    id: "uncommon-for-rare",
+    inputRarity: "Uncommon",
     inputCount: 5,
-    outputRarity: "Gold",
+    outputRarity: "Rare",
   },
   {
-    id: "gold-for-gold",
-    inputRarity: "Gold",
+    id: "rare-for-rare",
+    inputRarity: "Rare",
     inputCount: 2,
-    outputRarity: "Gold",
+    outputRarity: "Rare",
   },
   {
-    id: "gold-for-diamond",
-    inputRarity: "Gold",
+    id: "rare-for-epic",
+    inputRarity: "Rare",
     inputCount: 5,
-    outputRarity: "Diamond",
+    outputRarity: "Epic",
   },
   {
-    id: "diamond-for-diamond",
-    inputRarity: "Diamond",
+    id: "epic-for-epic",
+    inputRarity: "Epic",
     inputCount: 2,
-    outputRarity: "Diamond",
+    outputRarity: "Epic",
+  },
+  {
+    id: "epic-for-legendary",
+    inputRarity: "Epic",
+    inputCount: 5,
+    outputRarity: "Legendary",
+  },
+  {
+    id: "legendary-for-legendary",
+    inputRarity: "Legendary",
+    inputCount: 2,
+    outputRarity: "Legendary",
   },
 ];
 
 const rarityColors: Record<Rarity, string> = {
-  Bronze: "#A97142",
-  Silver: "#C0C0C0",
-  Gold: "#FFD700",
-  Diamond: "#B9F2FF",
+  Common: "#A97142",
+  Uncommon: "#C0C0C0",
+  Rare: "#4C8DFF",
+  Epic: "#FFD700",
+  Legendary: "#B9F2FF",
 };
 
 const pluralizeCards = (count: number) => `${count} card${count === 1 ? "" : "s"}`;
@@ -255,6 +270,7 @@ export default function FactoryPage() {
       ...current,
       {
         card_name: card.card_name,
+        variant: card.variant,
         season: card.season,
         api_id: card.api_id,
         cardtype: card.cardtype,
@@ -375,6 +391,7 @@ export default function FactoryPage() {
 
       setNewCard({
         card_name: result.name,
+        variant: result.variant,
         season: result.season,
         api_id: result.api_id,
         // The response is the original card; the new copy's UUID is not returned.
@@ -511,7 +528,7 @@ export default function FactoryPage() {
                       size="small"
                       sx={{
                         color:
-                          option.outputRarity === "Diamond"
+                          option.outputRarity === "Legendary"
                             ? "#111827"
                             : "#ffffff",
                         fontWeight: 800,
@@ -599,7 +616,7 @@ export default function FactoryPage() {
                       size="small"
                       sx={{
                         color:
-                          option.outputRarity === "Diamond"
+                          option.outputRarity === "Legendary"
                             ? "#111827"
                             : "#ffffff",
                         fontWeight: 800,
@@ -810,10 +827,10 @@ export default function FactoryPage() {
                                 whiteSpace: "nowrap",
                               }}
                             >
-                              {card.card_name}
+                              {cardDisplayName(card.card_name, card.variant)}
                             </Typography>
                             <IconButton
-                              aria-label={`Remove ${card.card_name}`}
+                              aria-label={`Remove ${cardDisplayName(card.card_name, card.variant)}`}
                               size="small"
                               disabled={exchangePhase !== "idle"}
                               onClick={() =>
@@ -925,7 +942,7 @@ export default function FactoryPage() {
                               />
                             </Box>
                             <Typography sx={{ mt: 1.25, fontWeight: 800 }}>
-                              {newCard.card_name}
+                              {cardDisplayName(newCard.card_name, newCard.variant)}
                             </Typography>
                             <Chip
                               label={newCard.cardtype}
@@ -933,7 +950,7 @@ export default function FactoryPage() {
                               sx={{
                                 mt: 0.75,
                                 color:
-                                  newCard.cardtype === "Diamond"
+                                  newCard.cardtype === "Legendary"
                                     ? "#111827"
                                     : "#ffffff",
                                 fontWeight: 800,
@@ -1231,7 +1248,7 @@ export default function FactoryPage() {
                 label={`${pickerOption.inputRarity} only`}
                 sx={{
                   color:
-                    pickerOption.inputRarity === "Diamond"
+                    pickerOption.inputRarity === "Legendary"
                       ? "#111827"
                       : "#ffffff",
                   fontWeight: 800,
@@ -1402,7 +1419,7 @@ export default function FactoryPage() {
                           overflowWrap: "anywhere",
                         }}
                       >
-                        {card.card_name}
+                        {cardDisplayName(card.card_name, card.variant)}
                       </Typography>
                     </Box>
                     <Box
@@ -1416,7 +1433,7 @@ export default function FactoryPage() {
                       }}
                     >
                       <IconButton
-                        aria-label={`Remove one copy of ${card.card_name}`}
+                        aria-label={`Remove one copy of ${cardDisplayName(card.card_name, card.variant)}`}
                         size="small"
                         disabled={!isSelected}
                         onClick={() => removePickerCard(card)}
@@ -1433,7 +1450,7 @@ export default function FactoryPage() {
                         <RemoveIcon fontSize="small" />
                       </IconButton>
                       <IconButton
-                        aria-label={`Add one copy of ${card.card_name}`}
+                        aria-label={`Add one copy of ${cardDisplayName(card.card_name, card.variant)}`}
                         size="small"
                         disabled={
                           availableCopies === 0 || selectionLimitReached
@@ -1552,7 +1569,7 @@ export default function FactoryPage() {
             {depletedCardWarnings.map((card) => (
               <li key={`${card.season}-${card.cardtype}-${card.api_id}`}>
                 <Typography component="span" fontWeight={700}>
-                  {card.card_name}
+                  {cardDisplayName(card.card_name, card.variant)}
                 </Typography>
                 <Typography component="span" sx={{ color: "#9ca3af" }}>
                   {` (${card.cardtype}, Season ${card.season})`}

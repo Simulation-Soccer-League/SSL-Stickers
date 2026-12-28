@@ -13,6 +13,7 @@ import * as React from "react";
 const columns: GridColDef[] = [
   { field: "id", headerName: "ID", width: 70 },
   { field: "name", headerName: "Name", width: 130 },
+  { field: "variant", headerName: "Label", width: 130 },
   { field: "cardtype", headerName: "Type", width: 130 },
   { field: "approved", headerName: "Approved", width: 130 },
 ];
@@ -20,6 +21,7 @@ const columns: GridColDef[] = [
 interface Image {
   id: number;
   name: string;
+  variant: string | null;
   cardtype: string;
   approved: string;
 }

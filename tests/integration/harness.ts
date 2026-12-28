@@ -82,7 +82,8 @@ export async function loadFixture() {
   }
 }
 
-export const RARITIES = ["Bronze", "Silver", "Gold", "Diamond"] as const;
+// Indexed by stored cardtype value, not by tier order.
+export const RARITIES = ["Common", "Uncommon", "Epic", "Legendary", "Rare"] as const;
 export type Rarity = (typeof RARITIES)[number];
 
 // Gives a user `n` copies of an approved original card of `rarity`; returns their UUIDs.
@@ -128,7 +129,12 @@ export type BaselineEntry = {
 };
 
 export async function loadBaseline(): Promise<BaselineEntry[]> {
-  return JSON.parse(await readFile(path.resolve(import.meta.dirname, "../fixtures/rails-baseline.json"), "utf8"));
+  const json = await readFile(path.resolve(import.meta.dirname, "../fixtures/rails-baseline.json"), "utf8");
+  // Recorded before the tiers were renamed (same stored values) and before cards had a variant.
+  const renamed: Record<string, string> = { Bronze: "Common", Silver: "Uncommon", Gold: "Epic", Diamond: "Legendary" };
+  return JSON.parse(json.replace(/"(Bronze|Silver|Gold|Diamond)"/g, (_, name) => `"${renamed[name]}"`), (_, value) =>
+    value && typeof value === "object" && "cardtype" in value && "api_id" in value ? { ...value, variant: null } : value,
+  );
 }
 
 let server: ChildProcess | null = null;

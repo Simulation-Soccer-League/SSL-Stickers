@@ -6,7 +6,7 @@
 //
 // Defaults: --export=../SSLStickers-cloudinary-export, --out=../SSLStickers-upload-zips.
 // Output: one ZIP per rarity (split if over the upload limits) and report.json.
-// Every filename is checked to parse back to exactly its card's name, rarity, season and team.
+// Every filename is checked to parse back to exactly its card's name, rarity, season, team and label.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { zipSync } from "fflate";
@@ -16,7 +16,7 @@ import { CardType } from "../src/server/enums.ts";
 import { ZIP_LIMITS, parseCardFilename } from "../src/server/services/originalCards.ts";
 
 type ManifestEntry = { public_id: string; file: string; bytes: number };
-type Card = { id: number; name: string | null; rarity: string; season: number; api_id: string; team: string | null };
+type Card = { id: number; name: string | null; rarity: string; season: number; api_id: string; team: string | null; variant: string | null };
 type Planned = { card: Card; source: string; filename: string; bytes: number };
 
 // Like parseArgs, but --name may repeat.
@@ -35,11 +35,16 @@ function args(argv: string[]) {
   return { single, names };
 }
 
+// Exports made before the tiers were renamed keep the old folder names.
+const RENAMED_FOLDERS: Record<string, string> = { Bronze: "Common", Silver: "Uncommon", Gold: "Epic", Diamond: "Legendary" };
+const currentPublicId = (publicId: string) =>
+  publicId.replace(/^(\d+)\/(Bronze|Silver|Gold|Diamond)\//, (_, season, folder) => `${season}/${RENAMED_FOLDERS[folder]}/`);
+
 const underscore = (value: string) => value.trim().replace(/ /g, "_");
 
 // Problems that make a value unrepresentable in the upload filename format.
-function unsafe(label: string, value: string): string | null {
-  if (value.includes("-")) return `${label} contains "-"`;
+function unsafe(label: string, value: string, dashAllowed = false): string | null {
+  if (!dashAllowed && value.includes("-")) return `${label} contains "-"`;
   if (value.includes("_")) return `${label} contains "_" (would become a space)`;
   if (/[\\/:*?"<>|\x00-\x1f]/.test(value)) return `${label} contains a character not allowed in file names`;
   if (/ {2}/.test(value) || value !== value.trim()) return `${label} has extra spaces`;
@@ -55,8 +60,8 @@ async function main() {
 
   try {
     const manifest = JSON.parse(await readFile(path.join(exportDir, "manifest.json"), "utf8")) as { resources: ManifestEntry[] };
-    const rows = await db.query<RowDataPacket & { id: number; name: string | null; cardtype: number; season: number; api_id: string; team: string | null }>(
-      "SELECT id, name, cardtype, season, api_id, team FROM original_cards ORDER BY id",
+    const rows = await db.query<RowDataPacket & { id: number; name: string | null; cardtype: number; season: number; api_id: string; team: string | null; variant: string | null }>(
+      "SELECT id, name, cardtype, season, api_id, team, variant FROM original_cards ORDER BY id",
     );
     const cards = new Map<string, Card>();
     for (const row of rows) {
@@ -68,7 +73,7 @@ async function main() {
     const planned: Planned[] = [];
     const used = new Map<string, Set<string>>(); // rarity -> filenames
     for (const entry of manifest.resources) {
-      const card = cards.get(entry.public_id);
+      const card = cards.get(currentPublicId(entry.public_id));
       if (!card) {
         skipped.push({ image: entry.public_id, card_id: null, reason: "no card in the database uses this image" });
         continue;
@@ -77,7 +82,7 @@ async function main() {
         skipped.push({ image: entry.public_id, card_id: card.id, reason: `card has no name (pass --name=${card.id}:<name>)` });
         continue;
       }
-      const problem = unsafe("name", card.name) ?? (card.team ? unsafe("team", card.team) : null);
+      const problem = unsafe("name", card.name) ?? (card.team ? unsafe("team", card.team) : null) ?? (card.variant ? unsafe("label", card.variant, true) : null);
       if (problem) {
         skipped.push({ image: entry.public_id, card_id: card.id, reason: problem });
         continue;
@@ -85,16 +90,20 @@ async function main() {
 
       const base = `${underscore(card.name)}-${card.rarity.toLowerCase()}-S${card.season}${card.team ? `-${underscore(card.team)}` : ""}`;
       const taken = used.get(card.rarity) ?? new Set<string>();
-      let filename = `${base}.png`;
+      // A label needs the team segment before it, even when empty.
+      const withLabel = (label: string | null) => `${base}${label ? `${card.team ? "" : "-"}-${underscore(label)}` : ""}.png`;
+      let variant = card.variant?.trim() || null;
+      let filename = withLabel(variant);
       for (let n = 2; taken.has(filename.toLowerCase()); n++) {
-        // Without a team the suffix would be read as the team, so add an empty team segment first.
-        filename = `${base}${card.team ? "" : "-"}-${n}.png`;
+        // Same card as another: number its label, since exact duplicates are rejected.
+        variant = [card.variant?.trim(), n].filter(Boolean).join(" ");
+        filename = withLabel(variant);
       }
       taken.add(filename.toLowerCase());
       used.set(card.rarity, taken);
 
       const parsed = parseCardFilename(filename);
-      const expected = { name: card.name.trim(), rarity: card.rarity, season: card.season, team: card.team?.trim() || null };
+      const expected = { name: card.name.trim(), rarity: card.rarity, season: card.season, team: card.team?.trim() || null, variant };
       if (JSON.stringify(parsed) !== JSON.stringify(expected)) {
         skipped.push({ image: entry.public_id, card_id: card.id, reason: `"${filename}" parses as ${JSON.stringify(parsed)}` });
         continue;
@@ -102,7 +111,7 @@ async function main() {
       planned.push({ card, source: path.join(exportDir, entry.file), filename, bytes: entry.bytes });
     }
 
-    const exported = new Set(manifest.resources.map((r) => r.public_id));
+    const exported = new Set(manifest.resources.map((r) => currentPublicId(r.public_id)));
     const cardsWithoutImage = [...cards.entries()].filter(([publicId]) => !exported.has(publicId)).map(([publicId, card]) => ({ card_id: card.id, name: card.name, image: publicId }));
 
     // One ZIP per rarity, split to stay under the upload limits (with a little headroom).

@@ -13,6 +13,7 @@ import CloudUploadIcon from "@mui/icons-material/CloudUpload";
 import FolderZipIcon from "@mui/icons-material/FolderZip";
 import { adminTheme } from "../components/AdminLayout.tsx";
 import { uploadCards, type OriginalCard } from "../api/CardApi.ts";
+import { cardDisplayName } from "../lib/cardName.ts";
 import { ApiError } from "../lib/request.ts";
 import { useGlobalContext } from "../utils/ContextProvider.tsx";
 
@@ -23,7 +24,7 @@ const formatSize = (bytes: number) =>
   bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
 
 const cardLabel = (card: OriginalCard) =>
-  [card.name ?? "(no name)", card.cardtype, `S${card.season}`, card.team ?? "no team"].join(" · ");
+  [cardDisplayName(card.name ?? "(no name)", card.variant), card.cardtype, `S${card.season}`, card.team ?? "no team"].join(" · ");
 
 type UploadError = { message: string; files: string[] };
 
@@ -125,13 +126,17 @@ export default function CardUpload() {
               component="code"
               sx={{ color: "primary.main", fontSize: "0.95rem", fontWeight: 700, overflowWrap: "anywhere" }}
             >
-              Player_Name-rarity-season-Team_Name.png
+              Player_Name-rarity-season-Team_Name-Label.png
             </Box>
             <span>
-              Example: <code>John_Doe-gold-S23-Tokyo_S.C..png</code>. Underscores become spaces; rarity is bronze,
-              silver, gold or diamond; the season is the first two digits of its part. The team is optional; anything
-              after it is ignored (e.g. <code>-2</code> to tell two images of the same card apart). Up to 200 images
+              Example: <code>John_Doe-epic-S23-Tokyo_S.C.-All_Star.png</code>. Underscores become spaces; rarity is common,
+              uncommon, rare, epic or legendary; the season is the first two digits of its part. Up to 200 images
               and 50 MB.
+            </span>
+            <span>
+              The team and label are optional. Use a label when a player has more than one card of the same rarity in a
+              season; it&apos;s shown after their name, like &quot;John Doe (All Star)&quot;. For a label without a
+              team, use two dashes: <code>John_Doe-epic-S23--All_Star.png</code>. Exact duplicates are rejected.
             </span>
           </Box>
 

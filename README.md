@@ -70,11 +70,12 @@ Server-only values must never use the `NEXT_PUBLIC_` prefix.
 | `npm run cloudinary:export -- --out=<folder>` | Downloads every image in the Cloudinary account (paths = public IDs) plus `manifest.json`; read-only, resumable, `--dry-run` to list |
 | `npm run cards:build-upload-zips -- [--export=<dir>] [--out=<dir>] [--name=<id>:<name>]` | Turns an export into Card Upload ZIPs (one per rarity), naming each image from its card's data, to recreate the cards from scratch through the site |
 
-**Card upload file names:** `Player_Name-rarity-season-Team_Name.png`, for example `John_Doe-gold-S23-Tokyo_S.C..png`.
+**Card upload file names:** `Player_Name-rarity-season-Team_Name-Label.png`, for example `John_Doe-epic-S23-Tokyo_S.C..png` or `John_Doe-epic-S23-Tokyo_S.C.-All_Star.png`.
 - Underscores become spaces.
 - The season is the first two digits of its segment.
-- The team is optional, and anything after it is ignored (e.g. `-2` to upload two images of the same card).
-- Names and teams can't contain `-` or `_`.
+- The team and label are optional. The label is any text after the team, and tells apart cards that are otherwise the same. Without a team, use two dashes: `John_Doe-epic-S23--All_Star.png`.
+- A card with the same name, rarity, season, team and label as an existing one is rejected as a duplicate (ignoring upper/lower case).
+- Names and teams can't contain `-` or `_`. Labels can't contain `_`.
 - For accented team names, create the ZIP with a tool that stores UTF-8 file names (e.g. 7-Zip).
 
 ## Project layout

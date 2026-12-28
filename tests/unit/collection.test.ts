@@ -6,9 +6,10 @@ import { type GroupedCard, paginate, parsePagination, sortCards } from "../../sr
 const card = (overrides: Partial<GroupedCard>): GroupedCard => ({
   card_name: "a",
   api_id: "x",
-  cardtype: "Bronze",
+  cardtype: "Common",
   season: 23,
   team: "Team",
+  variant: null,
   owned_count: 1,
   ...overrides,
 });
@@ -33,11 +34,17 @@ test("player_name ties break by season (nil first) then api_id, ignoring directi
 });
 
 test("default sort is rarity descending, ties by case-insensitive name", () => {
-  const cards = [card({ card_name: "b" }), card({ card_name: "Z", cardtype: "Diamond" }), card({ card_name: "A" })];
+  const cards = [card({ card_name: "b" }), card({ card_name: "Z", cardtype: "Legendary" }), card({ card_name: "A" })];
   assert.deepEqual(names(sortCards(cards, null)), ["Z", "A", "b"]);
   assert.deepEqual(names(sortCards(cards, "bogus")), ["Z", "A", "b"]);
   assert.deepEqual(names(sortCards(cards, "rarity_asc")), ["A", "b", "Z"]);
   assert.deepEqual(names(sortCards(cards, "owned_desc")), ["A", "b", "Z"]);
+});
+
+test("rarity sort follows tier order, not the stored values", () => {
+  const cards = (["Rare", "Legendary", "Common", "Epic", "Uncommon"] as const).map((cardtype) => card({ card_name: cardtype, cardtype }));
+  assert.deepEqual(names(sortCards(cards, "rarity_asc")), ["Common", "Uncommon", "Rare", "Epic", "Legendary"]);
+  assert.deepEqual(names(sortCards(cards, null)), ["Legendary", "Epic", "Rare", "Uncommon", "Common"]);
 });
 
 test("pagination parsing follows to_i but rejects out-of-range values", () => {

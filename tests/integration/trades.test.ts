@@ -85,8 +85,8 @@ test("trades require login; non-participants cannot see a trade", async () => {
 // --- create --------------------------------------------------------------
 
 test("creating a trade records participants, offers, and snapshots, and locks the proposer's cards", async () => {
-  const [mine] = await giveCards(1, "Silver", 1);
-  const [theirs] = await giveCards(2, "Gold", 1);
+  const [mine] = await giveCards(1, "Uncommon", 1);
+  const [theirs] = await giveCards(2, "Epic", 1);
   const client = await clientFor(USERS.Test1);
 
   const res = await client.post("/api/v1/trades", { combinedCards: [mine, theirs.toUpperCase()], receiver: "test2" });
@@ -123,13 +123,13 @@ test("creating a trade records participants, offers, and snapshots, and locks th
   assert.notEqual(index, -1);
   assert.deepEqual(
     [list.current_user_accept[index], list.user2_name[index], list.current_user_rarities[index], list.other_user_rarities[index], list.trade_errors[index]],
-    [true, "Test2", { Silver: 1 }, { Gold: 1 }, false],
+    [true, "Test2", { Uncommon: 1 }, { Epic: 1 }, false],
   );
 });
 
 test("invalid trade offers are rejected without creating anything", async () => {
-  const [mine] = await giveCards(1, "Bronze", 1);
-  const [outsiders] = await giveCards(3, "Bronze", 1);
+  const [mine] = await giveCards(1, "Common", 1);
+  const [outsiders] = await giveCards(3, "Common", 1);
   const [lockedCard] = await lockedCards(1);
   assert.ok(lockedCard, "fixture: Test1 has a card locked in a pending trade");
   const missing = randomUUID();
@@ -166,7 +166,7 @@ test("invalid trade offers are rejected without creating anything", async () => 
 });
 
 test("the same card cannot be offered in two trades created concurrently", async () => {
-  const [card] = await giveCards(1, "Bronze", 1);
+  const [card] = await giveCards(1, "Common", 1);
   const client = await clientFor(USERS.Test1);
   const results = await Promise.all(
     ["Test2", "Test3", "Test4", "Test2", "Test3"].map((receiver) => client.post("/api/v1/trades", { combinedCards: [card], receiver })),
@@ -185,8 +185,8 @@ async function proposal(fromId: number, toName: string, offered: string[], reque
 }
 
 test("accepting swaps every card, closes the trade, and moves it to history", async () => {
-  const offered = await giveCards(1, "Silver", 2);
-  const requested = await giveCards(2, "Gold", 1);
+  const offered = await giveCards(1, "Uncommon", 2);
+  const requested = await giveCards(2, "Epic", 1);
   const tradeId = await proposal(1, "Test2", offered, requested);
   const receiver = await clientFor(USERS.Test2);
 
@@ -209,9 +209,9 @@ test("accepting swaps every card, closes the trade, and moves it to history", as
       other_user: "Test1",
       status: "accepted",
       offered_card_count: 1,
-      offered_rarity_counts: { Gold: 1 },
+      offered_rarity_counts: { Epic: 1 },
       received_card_count: 2,
-      received_rarity_counts: { Silver: 2 },
+      received_rarity_counts: { Uncommon: 2 },
       completed_at: undefined,
     },
   );
@@ -222,8 +222,8 @@ test("accepting swaps every card, closes the trade, and moves it to history", as
 });
 
 test("acceptance rules", async () => {
-  const offered = await giveCards(1, "Bronze", 1);
-  const requested = await giveCards(2, "Bronze", 1);
+  const offered = await giveCards(1, "Common", 1);
+  const requested = await giveCards(2, "Common", 1);
   const tradeId = await proposal(1, "Test2", offered, requested);
   const all = [...offered, ...requested];
   const patch = async (user: (typeof USERS)[keyof typeof USERS], cards: string[]) =>
@@ -244,8 +244,8 @@ test("acceptance rules", async () => {
 });
 
 test("acceptance fails, transferring nothing, when an offered card changed hands", async () => {
-  const offered = await giveCards(1, "Bronze", 2);
-  const requested = await giveCards(2, "Silver", 1);
+  const offered = await giveCards(1, "Common", 2);
+  const requested = await giveCards(2, "Uncommon", 1);
   const tradeId = await proposal(1, "Test2", offered, requested);
   // The receiver's requested card leaves their collection (e.g. traded elsewhere).
   await db.execute("UPDATE user_cards SET user_id = 3 WHERE uuid = ?", [hex(requested[0])]);
@@ -274,8 +274,8 @@ test("acceptance fails, transferring nothing, when an offered card changed hands
 });
 
 test("concurrent acceptance of one trade transfers the cards exactly once", async () => {
-  const offered = await giveCards(1, "Bronze", 1);
-  const requested = await giveCards(2, "Bronze", 1);
+  const offered = await giveCards(1, "Common", 1);
+  const requested = await giveCards(2, "Common", 1);
   const tradeId = await proposal(1, "Test2", offered, requested);
   const receiver = await clientFor(USERS.Test2);
   const results = await Promise.all(
@@ -288,9 +288,9 @@ test("concurrent acceptance of one trade transfers the cards exactly once", asyn
 });
 
 test("two trades competing for the same card: only one can be accepted", async () => {
-  const [contested] = await giveCards(2, "Gold", 1);
-  const fromTest1 = await proposal(1, "Test2", await giveCards(1, "Bronze", 1), [contested]);
-  const fromTest3 = await proposal(3, "Test2", await giveCards(3, "Bronze", 1), [contested]);
+  const [contested] = await giveCards(2, "Epic", 1);
+  const fromTest1 = await proposal(1, "Test2", await giveCards(1, "Common", 1), [contested]);
+  const fromTest3 = await proposal(3, "Test2", await giveCards(3, "Common", 1), [contested]);
   const receiver = await clientFor(USERS.Test2);
 
   const accept = async (tradeId: number) => {
@@ -312,8 +312,8 @@ test("two trades competing for the same card: only one can be accepted", async (
 // --- decline -------------------------------------------------------------
 
 test("declining a pending trade closes it and releases the proposer's cards", async () => {
-  const offered = await giveCards(1, "Bronze", 1);
-  const tradeId = await proposal(1, "Test2", offered, await giveCards(2, "Bronze", 1));
+  const offered = await giveCards(1, "Common", 1);
+  const tradeId = await proposal(1, "Test2", offered, await giveCards(2, "Common", 1));
 
   assert.equal((await (await clientFor(USERS.Test3)).request("DELETE", `/api/v1/trades/${tradeId}`)).status, 404);
   assert.equal((await new Client().request("DELETE", `/api/v1/trades/${tradeId}`)).status, 401);
@@ -331,8 +331,8 @@ test("declining a pending trade closes it and releases the proposer's cards", as
 });
 
 test("declining an accepted trade is a no-op", async () => {
-  const offered = await giveCards(1, "Bronze", 1);
-  const requested = await giveCards(2, "Bronze", 1);
+  const offered = await giveCards(1, "Common", 1);
+  const requested = await giveCards(2, "Common", 1);
   const tradeId = await proposal(1, "Test2", offered, requested);
   const receiver = await clientFor(USERS.Test2);
   await receiver.request("PATCH", `/api/v1/trades/${tradeId}`, { combinedCards: [...offered, ...requested] });

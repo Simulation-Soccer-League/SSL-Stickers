@@ -1,6 +1,7 @@
 import * as React from "react";
 import Box from "@mui/material/Box";
 import Avatar from "@mui/material/Avatar";
+import Button from "@mui/material/Button";
 import Menu from "@mui/material/Menu";
 import MenuItem from "@mui/material/MenuItem";
 import IconButton from "@mui/material/IconButton";
@@ -52,18 +53,39 @@ export default function AccountMenu() {
   return (
     <React.Fragment>
       <Box className="header-account" sx={{ display: "flex", alignItems: "center", textAlign: "center" }}>
-        <Tooltip title="Account settings">
-          <IconButton
-            onClick={handleClick}
-            size="small"
-            sx={{ ml: 2 }}
-            aria-controls={open ? "account-menu" : undefined}
-            aria-haspopup="true"
-            aria-expanded={open ? "true" : undefined}
+        {auth ? (
+          <Tooltip title="Account settings">
+            <IconButton
+              onClick={handleClick}
+              size="small"
+              sx={{ ml: 2 }}
+              aria-controls={open ? "account-menu" : undefined}
+              aria-haspopup="true"
+              aria-expanded={open ? "true" : undefined}
+            >
+              <Avatar sx={{ width: 32, height: 32 }}></Avatar>
+            </IconButton>
+          </Tooltip>
+        ) : (
+          <Button
+            variant="contained"
+            onClick={SingUphandleClickOpen}
+            sx={{
+              ml: 2,
+              px: 2,
+              borderRadius: "8px",
+              backgroundColor: "#bd9523",
+              color: "#222831",
+              fontFamily: "inherit",
+              fontWeight: 700,
+              textTransform: "none",
+              whiteSpace: "nowrap",
+              "&:hover": { backgroundColor: "#d4ad3f" },
+            }}
           >
-            <Avatar sx={{ width: 32, height: 32 }}></Avatar>
-          </IconButton>
-        </Tooltip>
+            Log In
+          </Button>
+        )}
       </Box>
       <Menu
         anchorEl={anchorEl}
@@ -109,16 +131,6 @@ export default function AccountMenu() {
         {auth && user === "moderator" && (
           <MenuItem component={Link} href="/CardUpload" onClick={handleClose}>
             Card Upload
-          </MenuItem>
-        )}
-        {!auth && (
-          <MenuItem
-            onClick={() => {
-              SingUphandleClickOpen();
-              handleClose();
-            }}
-          >
-            Log In
           </MenuItem>
         )}
         {auth && <MenuItem onClick={handleLogOut}>Log Out</MenuItem>}

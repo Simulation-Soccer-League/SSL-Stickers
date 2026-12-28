@@ -51,13 +51,14 @@ interface TradeHistory {
 }
 
 const rarityColors: Record<string, string> = {
-  Bronze: "#A97142",
-  Silver: "#C0C0C0",
-  Gold: "#FFD700",
-  Diamond: "#B9F2FF",
+  Common: "#A97142",
+  Uncommon: "#C0C0C0",
+  Rare: "#4C8DFF",
+  Epic: "#FFD700",
+  Legendary: "#B9F2FF",
 };
 
-const rarityOrder = ["Diamond", "Gold", "Silver", "Bronze"];
+const rarityOrder = ["Legendary", "Epic", "Rare", "Uncommon", "Common"];
 
 export default function Trading() {
   const [open, setOpen] = React.useState(false);

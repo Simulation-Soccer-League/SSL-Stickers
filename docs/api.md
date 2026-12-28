@@ -9,7 +9,7 @@ Every route lives under `src/pages/api`. Handlers are thin; the logic is in `src
 - **Same-origin check:** POST, PUT, PATCH and DELETE need an `Origin` (or `Referer`) matching `APP_ORIGIN`, or the request host, or they get `403 {error: "Cross-site request rejected"}`. The bearer-token pack-grant route is exempt.
 - **Errors:** JSON `{error: "<message>"}`, sometimes with extra fields (`card_ids`, `files`, `ids`). Unsupported methods get `405`; bodies over the size limit get `413`; malformed JSON gets `400`; unexpected failures get `500 {error: "Internal server error"}`.
 - **Bodies:** JSON, except `cards_with_params` and `cards_by_rarity` (form data, URL-encoded or JSON) and `original_cards` (multipart).
-- **Enums** are strings: card rarity `"Bronze" | "Silver" | "Gold" | "Diamond"` (stored 0–3); trade status `"pending" | "accepted" | "declined"` (0–2).
+- **Enums** are strings: card rarity `"Common" | "Uncommon" | "Rare" | "Epic" | "Legendary"` (stored 0, 1, 4, 2, 3); trade status `"pending" | "accepted" | "declined"` (0–2).
 - **Card IDs:** `user_cards.uuid` is `VARBINARY(16)` and is exposed as a lowercase dashed UUID string.
 - **Timestamps:** ISO 8601 in UTC with milliseconds, e.g. `2026-06-08T21:34:38.670Z`.
 - **Pagination:** `page` (default 1) and `per_page` (default 10, max 100). Invalid values fall back to the defaults.
@@ -50,9 +50,10 @@ The route adds one pack atomically, and creates the stickers user if needed.
 | Method & path | Access | Success | Errors |
 |---|---|---|---|
 | `GET /api/v1/pack_count` | login | `200 {packs_available}` | `401` |
-| `POST /api/v1/pack` | login | `200 {cards: [{public_id: "<season>/<Rarity>/<api_id>", rarity, new_card}], packs_available}` | `422 {error: "No packs available"}`; `503` if a drawn rarity has no approved cards (the pack is kept) |
+| `POST /api/v1/pack` | login | `200 {cards: [{public_id: "<season>/<Rarity>/<api_id>", rarity, variant, new_card}], packs_available}` | `422 {error: "No packs available"}`; `503` if neither a drawn rarity nor any lower one has approved cards (the pack is kept) |
 
-- A pack holds 5 cards. Each card's rarity is drawn independently: Bronze 80%, Silver 17%, Gold 2.5%, Diamond 0.5%.
+- A pack holds 5 cards. Each card's rarity is drawn independently: Common 70%, Uncommon 20%, Rare 7%, Epic 2.5%, Legendary 0.5%.
+- If the drawn rarity has no approved cards, the closest lower rarity that has some is used, and `rarity` reports that one.
 - Each card is a uniformly random **approved** original card of that rarity.
 - `new_card` is `true` when the user owned no copy of the card before that draw.
 - The whole pack is one transaction with the user row locked, so concurrent opens can't spend the same pack twice.
@@ -66,10 +67,11 @@ The route adds one pack atomically, and creates the stickers user if needed.
 | `POST /api/v1/cards_with_params` | login | form `name`, `sort`, `page`, `per_page`, `include_unowned` | `200 {cards: [GroupedCard], count}` |
 | `POST /api/v1/cards_by_rarity` | login | form `visual=true` (required, otherwise `400`), `name?` | `200 [TradeCardOption]` |
 
-`GroupedCard` = `{card_name, api_id, cardtype, season, team, owned_count}`.
-`TradeCardOption` = `{card_name, season, api_id, cardtype, owned_count, uuids: [uuid], current_user_owns}`.
+`GroupedCard` = `{card_name, api_id, cardtype, season, team, variant, owned_count}`.
+`TradeCardOption` = `{card_name, season, api_id, cardtype, variant, owned_count, uuids: [uuid], current_user_owns}`.
 
 - Owned cards are grouped by `(card_name, api_id, cardtype, season)`.
+- `variant` is the card's optional label, or `null`.
 - `include_unowned=true` lists every approved card instead, with `owned_count` 0 for cards the user doesn't own.
 - The `name` filter is a case-insensitive substring match.
 - `sort` is `<field>_asc` or `<field>_desc`, where the field is `player_name`, `team_name`, `owned` or `rarity`. The default is rarity descending. Missing teams sort last.
@@ -79,14 +81,15 @@ The route adds one pack atomically, and creates the stickers user if needed.
 
 | Method & path | Access | Request | Success | Errors |
 |---|---|---|---|---|
-| `POST /api/v1/factory_pack` | login | `{cards: [uuid], rarity}` | `200` the reward's original card `{id, name, cardtype, approved, api_id, season, team, created_at, updated_at}` | `400 {error}` (invalid selection, rarity or recipe); `503` if the rarity has no approved cards (inputs are kept) |
+| `POST /api/v1/factory_pack` | login | `{cards: [uuid], rarity}` | `200` the reward's original card `{id, name, cardtype, approved, api_id, season, team, variant, created_at, updated_at}` | `400 {error}` (invalid selection, rarity or recipe); `503` if the rarity has no approved cards (inputs are kept) |
 
 | Output `rarity` | Accepted inputs |
 |---|---|
-| Bronze | 2 Bronze |
-| Silver | 5 Bronze **or** 2 Silver |
-| Gold | 5 Silver **or** 2 Gold |
-| Diamond | 5 Gold **or** 2 Diamond |
+| Common | 2 Common |
+| Uncommon | 5 Common **or** 2 Uncommon |
+| Rare | 5 Uncommon **or** 2 Rare |
+| Epic | 5 Rare **or** 2 Epic |
+| Legendary | 5 Epic **or** 2 Legendary |
 
 The inputs must be distinct cards the user owns that aren't locked in a pending trade. They are consumed, and the reward is granted, in one transaction.
 
@@ -123,7 +126,7 @@ Non-participants and unknown ids get `404 {error: "Trade not found"}`. Rule fail
 - Plus `history`, newest first. Each entry is `{id, other_user, status, offered_card_count, offered_rarity_counts, received_card_count, received_rarity_counts, completed_at}`.
 
 **`TradeDetail`:** `{user_trade_items: [UserCard], user2_trade_items: [UserCard], current_user_accept, user2_name, unavailable_card_ids}`.
-- `UserCard` is `{uuid, created_at, updated_at, user_id, cardtype, season, api_id, card_name}`.
+- `UserCard` is `{uuid, created_at, updated_at, user_id, cardtype, season, api_id, card_name, variant}`.
 - `unavailable_card_ids` lists cards that were deleted or are no longer owned by the user who offered them.
 
 ## Card upload and approval
@@ -136,8 +139,9 @@ Non-participants and unknown ids get `404 {error: "Trade not found"}`. Rule fail
 | `POST /api/v1/delete_cards` | admin | `{ids: [id]}` | `200`, empty body | `422 {error, ids?}`; `502 {error, deleted, failed}` |
 
 **Upload:**
-- File names: `Player_Name-rarity-season[-Team_Name][-anything].png`. See the README for the full format.
+- File names: `Player_Name-rarity-season[-Team_Name][-Label].png`. The label is stored as `variant`. See the README for the full format.
 - Limits: a ZIP of up to 50 MB, with at most 200 images of 20 MB each and 200 MB in total. Every entry must be a real PNG. `__MACOSX/`, `._*` and `.DS_Store` entries are skipped.
+- Cards matching an existing or queued card, or another in the ZIP, on name, rarity, season, team and label (ignoring case) get `422 {error, files}`, and nothing is added.
 - The whole ZIP is validated before anything is uploaded. If any upload fails, the images already uploaded are removed and no rows are written.
 - Admins' uploads go to the Cloudinary folder `<season>/<Rarity>` and are approved. Moderators' uploads go to `<season>/Unapproved` and wait in the review queue.
 - `api_id` is the Cloudinary public ID without the folder.

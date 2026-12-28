@@ -2,7 +2,7 @@
 // against the Next.js routes, on the same data (tests/fixtures/baseline-db.sql).
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { type BaselineEntry, Client, loadBaseline, loadFixture, resetDatabase, sessionToken, startServer, stopServer } from "./harness.ts";
+import { type BaselineEntry, Client, db, loadBaseline, loadFixture, resetDatabase, sessionToken, startServer, stopServer } from "./harness.ts";
 
 const USERS: Record<string, { id: number; forumUid: number }> = {
   Test1: { id: 1, forumUid: 9001 },
@@ -16,6 +16,13 @@ let baseline: BaselineEntry[] = [];
 before(async () => {
   await resetDatabase(Object.entries(USERS).map(([username, u]) => ({ uid: u.forumUid, username, password: "unused" })));
   await loadFixture();
+  // Rails listed only the newest card per name, rarity and season; now every approved card is
+  // listed. Unapprove the older ones so the recorded lists still apply.
+  await db.execute(
+    `UPDATE original_cards o
+       LEFT JOIN (SELECT MAX(id) AS id FROM original_cards WHERE approved = TRUE GROUP BY name, cardtype, season) latest ON latest.id = o.id
+        SET o.approved = FALSE WHERE latest.id IS NULL`,
+  );
   baseline = (await loadBaseline()).filter((entry) => COLLECTION_PATHS.includes(entry.path));
   await startServer();
 });
@@ -68,7 +75,7 @@ test("legacy non-visual cards_by_rarity is rejected", async () => {
   const client = new Client();
   client.cookies.set("ssl_session", await sessionToken(1, 9001));
   const form = new FormData();
-  form.append("cardtype", "Bronze");
+  form.append("cardtype", "Common");
   form.append("name", "undefined");
   assert.equal((await client.post("/api/v1/cards_by_rarity", form)).status, 400);
 });

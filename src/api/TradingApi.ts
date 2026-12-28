@@ -26,10 +26,11 @@ export type TradeCard = {
   created_at: string;
   updated_at: string;
   user_id: number;
-  cardtype: "Bronze" | "Silver" | "Gold" | "Diamond";
+  cardtype: "Common" | "Uncommon" | "Rare" | "Epic" | "Legendary";
   season: number;
   api_id: string;
   card_name: string;
+  variant: string | null;
 };
 
 export type TradeDetail = {

@@ -10,10 +10,11 @@ import { lockedCardIds } from "./tradeLocks.ts";
 
 // Output rarity → accepted [input rarity, count] combinations.
 export const FACTORY_RECIPES: Readonly<Record<CardTypeName, ReadonlyArray<readonly [CardTypeName, number]>>> = {
-  Bronze: [["Bronze", 2]],
-  Silver: [["Bronze", 5], ["Silver", 2]],
-  Gold: [["Silver", 5], ["Gold", 2]],
-  Diamond: [["Gold", 5], ["Diamond", 2]],
+  Common: [["Common", 2]],
+  Uncommon: [["Common", 5], ["Uncommon", 2]],
+  Rare: [["Uncommon", 5], ["Rare", 2]],
+  Epic: [["Rare", 5], ["Epic", 2]],
+  Legendary: [["Epic", 5], ["Legendary", 2]],
 };
 
 export function isValidRecipe(inputRarities: readonly (CardTypeName | null)[], output: CardTypeName): boolean {

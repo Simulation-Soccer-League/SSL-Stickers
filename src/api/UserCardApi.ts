@@ -10,6 +10,7 @@ export type FactoryReward = {
   api_id: string;
   season: number;
   team: string | null;
+  variant: string | null;
   created_at: string;
   updated_at: string;
 };

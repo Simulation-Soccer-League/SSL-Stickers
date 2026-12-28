@@ -1,6 +1,6 @@
 // Downloads every image in the configured Cloudinary account (CLOUDINARY_URL)
 // to a local folder, keeping each public ID as the file path
-// (e.g. 23/Gold/abc123.png), and writes manifest.json describing every asset.
+// (e.g. 23/Epic/abc123.png), and writes manifest.json describing every asset.
 // Read-only: nothing in Cloudinary is changed.
 //
 //   npm run cloudinary:export -- --out=<folder> [--dry-run] [--concurrency=6]

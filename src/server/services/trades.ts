@@ -6,6 +6,7 @@ import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { execute, query, stickersPool, withTransaction } from "../db.ts";
 import { CardType, TradeStatus, type CardTypeName, type TradeStatusName } from "../enums.ts";
 import { binToUuid, isUuid, uuidToBin } from "../uuid.ts";
+import { cardLabels } from "./collection.ts";
 import { lockedCardIds } from "./tradeLocks.ts";
 
 type Db = PoolConnection | ReturnType<typeof stickersPool>;
@@ -60,6 +61,7 @@ export type UserCardJson = {
   season: number | null;
   api_id: string | null;
   card_name: string | null;
+  variant: string | null;
 };
 
 const serializeTrade = (trade: TradeRow) => ({
@@ -69,7 +71,7 @@ const serializeTrade = (trade: TradeRow) => ({
   status: TradeStatus.toName(trade.status),
 });
 
-const serializeCard = (card: CardRow): UserCardJson => ({
+const serializeCard = (card: CardRow, variant: string | null): UserCardJson => ({
   uuid: binToUuid(card.uuid),
   created_at: card.created_at,
   updated_at: card.updated_at,
@@ -78,6 +80,7 @@ const serializeCard = (card: CardRow): UserCardJson => ({
   season: card.season,
   api_id: card.api_id,
   card_name: card.card_name,
+  variant,
 });
 
 async function findTrade(tradeId: number, db: Db, forUpdate = false): Promise<TradeRow | null> {
@@ -261,6 +264,8 @@ export async function tradeDetail(tradeId: number, userId: number) {
   const { participants, me } = await requireParticipant(tradeId, userId, db);
   const items = (await itemsOf([tradeId], db)).get(tradeId) ?? [];
 
+  const labels = await cardLabels(items.flatMap((item) => (item.card ? [item.card] : [])));
+
   const mine: UserCardJson[] = [];
   const theirs: UserCardJson[] = [];
   const unavailable: string[] = [];
@@ -269,7 +274,7 @@ export async function tradeDetail(tradeId: number, userId: number) {
       unavailable.push(binToUuid(item.user_card_id));
       continue;
     }
-    (item.offered_by_user_id === userId ? mine : theirs).push(serializeCard(item.card));
+    (item.offered_by_user_id === userId ? mine : theirs).push(serializeCard(item.card, labels(item.card).variant));
     if (item.card.user_id !== item.offered_by_user_id) unavailable.push(binToUuid(item.user_card_id));
   }
 

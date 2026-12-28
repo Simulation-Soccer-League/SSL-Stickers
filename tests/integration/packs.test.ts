@@ -122,7 +122,21 @@ test("packs only contain approved cards", async () => {
   }
 });
 
-test("a rarity with no approved cards rolls back without spending the pack", async () => {
+test("empty rarities fall to a lower one instead of failing the pack", async () => {
+  await db.execute("UPDATE original_cards SET approved = (cardtype = 0)");
+  await db.execute("UPDATE users SET packs_available = 20 WHERE id = 2");
+  const client = await clientFor(USERS.Test2);
+  for (let i = 0; i < 20; i++) {
+    const res = await client.post("/api/v1/pack");
+    assert.equal(res.status, 200);
+    for (const card of res.body.cards as { public_id: string; rarity: Rarity }[]) {
+      assert.equal(card.rarity, "Common");
+      assert.equal(card.public_id.split("/")[1], "Common");
+    }
+  }
+});
+
+test("no approved cards at all rolls back without spending the pack", async () => {
   await db.execute("UPDATE original_cards SET approved = FALSE");
   const client = await clientFor(USERS.Test2);
   const before = { packs: await packsOf(2), cards: await cardsOf(2) };
@@ -146,16 +160,20 @@ test("packs require login and a same-site request", async () => {
 // --- factory -------------------------------------------------------------
 
 const recipes: [Rarity, Rarity, number][] = [
-  ["Bronze", "Bronze", 2],
-  ["Silver", "Bronze", 5],
-  ["Silver", "Silver", 2],
-  ["Gold", "Silver", 5],
-  ["Gold", "Gold", 2],
-  ["Diamond", "Gold", 5],
-  ["Diamond", "Diamond", 2],
+  ["Common", "Common", 2],
+  ["Uncommon", "Common", 5],
+  ["Uncommon", "Uncommon", 2],
+  ["Rare", "Uncommon", 5],
+  ["Rare", "Rare", 2],
+  ["Epic", "Rare", 5],
+  ["Epic", "Epic", 2],
+  ["Legendary", "Epic", 5],
+  ["Legendary", "Legendary", 2],
 ];
 
 test("every factory recipe consumes its inputs and awards an approved card of the requested rarity", async () => {
+  // The fixture predates Rare, so turn one approved Common card into a Rare one.
+  await db.execute("UPDATE original_cards SET cardtype = 4 WHERE cardtype = 0 AND approved = TRUE ORDER BY id DESC LIMIT 1");
   const client = await clientFor(USERS.Test3);
   for (const [output, input, n] of recipes) {
     const inputs = await giveCards(3, input, n);
@@ -166,7 +184,7 @@ test("every factory recipe consumes its inputs and awards an approved card of th
     assert.equal(res.body.approved, true);
     assert.deepEqual(
       Object.keys(res.body).sort(),
-      ["api_id", "approved", "cardtype", "created_at", "id", "name", "season", "team", "updated_at"],
+      ["api_id", "approved", "cardtype", "created_at", "id", "name", "season", "team", "updated_at", "variant"],
     );
     assert.match(res.body.created_at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
     assert.equal(await cardsOf(3), before - n + 1);
@@ -189,19 +207,19 @@ test("factory rewards are never unapproved", async () => {
        LEFT JOIN (SELECT MIN(id) AS id FROM original_cards WHERE cardtype = 0) keep ON keep.id = o.id
         SET o.approved = (keep.id IS NOT NULL) WHERE o.cardtype = 0`,
   );
-  const [onlyBronze] = await db.query<RowDataPacket>("SELECT id FROM original_cards WHERE cardtype = 0 AND approved");
+  const [onlyCommon] = await db.query<RowDataPacket>("SELECT id FROM original_cards WHERE cardtype = 0 AND approved");
   const client = await clientFor(USERS.Test3);
   for (let i = 0; i < 10; i++) {
-    const res = await client.post("/api/v1/factory_pack", { cards: await giveCards(3, "Bronze", 2), rarity: "Bronze" });
-    assert.equal(res.body.id, onlyBronze.id);
+    const res = await client.post("/api/v1/factory_pack", { cards: await giveCards(3, "Common", 2), rarity: "Common" });
+    assert.equal(res.body.id, onlyCommon.id);
   }
 });
 
 test("invalid factory requests are rejected without consuming cards", async () => {
   const client = await clientFor(USERS.Test3);
-  const bronze = await giveCards(3, "Bronze", 3);
-  const silver = await giveCards(3, "Silver", 1);
-  const othersCard = (await giveCards(2, "Bronze", 1))[0];
+  const common = await giveCards(3, "Common", 3);
+  const uncommon = await giveCards(3, "Uncommon", 1);
+  const othersCard = (await giveCards(2, "Common", 1))[0];
   const [lockedRow] = await db.query<RowDataPacket>(
     `SELECT LOWER(HEX(ti.user_card_id)) AS hex FROM trade_items ti
        JOIN trades t ON t.id = ti.trade_id AND t.status = 0
@@ -214,21 +232,21 @@ test("invalid factory requests are rejected without consuming cards", async () =
   const locked = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
   const [lockedOwner] = await db.query<RowDataPacket>("SELECT user_id FROM user_cards WHERE uuid = UNHEX(?)", [hex]);
   const ownerClient = await clientFor(Object.values(USERS).find((u) => u.id === lockedOwner.user_id)!);
-  const ownerBronze = await giveCards(lockedOwner.user_id, "Bronze", 1);
+  const ownerCommon = await giveCards(lockedOwner.user_id, "Common", 1);
 
   const total = await count("SELECT COUNT(*) AS n FROM user_cards");
   const generic = "Selected cards are unavailable, locked in a trade, or invalid for this exchange";
   const cases: [Client, unknown, number, string][] = [
-    [client, { cards: [], rarity: "Bronze" }, 400, "Invalid factory card selection"],
-    [client, { cards: [bronze[0], bronze[0]], rarity: "Bronze" }, 400, "Invalid factory card selection"],
-    [client, { cards: ["not-a-uuid", bronze[0]], rarity: "Bronze" }, 400, "Invalid factory card selection"],
-    [client, { cards: bronze.slice(0, 2), rarity: "Platinum" }, 400, "Invalid factory rarity"],
-    [client, { cards: bronze.slice(0, 2) }, 400, "Invalid factory rarity"],
-    [client, { cards: bronze, rarity: "Silver" }, 400, generic],
-    [client, { cards: [bronze[0], silver[0]], rarity: "Silver" }, 400, generic],
-    [client, { cards: [bronze[0], othersCard], rarity: "Bronze" }, 400, generic],
-    [client, { cards: [bronze[0], randomUUID()], rarity: "Bronze" }, 400, generic],
-    [ownerClient, { cards: [locked, ownerBronze[0]], rarity: "Bronze" }, 400, generic],
+    [client, { cards: [], rarity: "Common" }, 400, "Invalid factory card selection"],
+    [client, { cards: [common[0], common[0]], rarity: "Common" }, 400, "Invalid factory card selection"],
+    [client, { cards: ["not-a-uuid", common[0]], rarity: "Common" }, 400, "Invalid factory card selection"],
+    [client, { cards: common.slice(0, 2), rarity: "Platinum" }, 400, "Invalid factory rarity"],
+    [client, { cards: common.slice(0, 2) }, 400, "Invalid factory rarity"],
+    [client, { cards: common, rarity: "Uncommon" }, 400, generic],
+    [client, { cards: [common[0], uncommon[0]], rarity: "Uncommon" }, 400, generic],
+    [client, { cards: [common[0], othersCard], rarity: "Common" }, 400, generic],
+    [client, { cards: [common[0], randomUUID()], rarity: "Common" }, 400, generic],
+    [ownerClient, { cards: [locked, ownerCommon[0]], rarity: "Common" }, 400, generic],
   ];
   for (const [who, body, status, error] of cases) {
     const res = await who.post("/api/v1/factory_pack", body);
@@ -236,23 +254,23 @@ test("invalid factory requests are rejected without consuming cards", async () =
   }
   assert.equal(await count("SELECT COUNT(*) AS n FROM user_cards"), total, "no cards consumed");
 
-  assert.equal((await new Client().post("/api/v1/factory_pack", { cards: bronze.slice(0, 2), rarity: "Bronze" })).status, 401);
+  assert.equal((await new Client().post("/api/v1/factory_pack", { cards: common.slice(0, 2), rarity: "Common" })).status, 401);
 });
 
 test("a factory rarity with no approved cards keeps the inputs", async () => {
   const client = await clientFor(USERS.Test3);
-  const inputs = await giveCards(3, "Gold", 2);
+  const inputs = await giveCards(3, "Epic", 2);
   await db.execute("UPDATE original_cards SET approved = FALSE WHERE cardtype = 2");
-  const res = await client.post("/api/v1/factory_pack", { cards: inputs, rarity: "Gold" });
-  assert.deepEqual([res.status, res.body], [503, { error: "No approved Gold cards are available; your cards were not used" }]);
+  const res = await client.post("/api/v1/factory_pack", { cards: inputs, rarity: "Epic" });
+  assert.deepEqual([res.status, res.body], [503, { error: "No approved Epic cards are available; your cards were not used" }]);
   assert.equal(await count("SELECT COUNT(*) AS n FROM user_cards WHERE uuid IN (?)", [inputs.map((u) => Buffer.from(u.replace(/-/g, ""), "hex"))]), 2);
 });
 
 test("the same cards cannot be exchanged twice concurrently", async () => {
   const client = await clientFor(USERS.Test3);
-  const inputs = await giveCards(3, "Bronze", 2);
+  const inputs = await giveCards(3, "Common", 2);
   const before = await cardsOf(3);
-  const results = await Promise.all(Array.from({ length: 5 }, () => client.post("/api/v1/factory_pack", { cards: inputs, rarity: "Bronze" })));
+  const results = await Promise.all(Array.from({ length: 5 }, () => client.post("/api/v1/factory_pack", { cards: inputs, rarity: "Common" })));
   assert.equal(results.filter((r) => r.status === 200).length, 1);
   assert.equal(results.filter((r) => r.status === 400).length, 4);
   assert.equal(await cardsOf(3), before - 1);

@@ -1,10 +1,11 @@
 import { apiRequest } from "../lib/request.ts";
 
-export type CardRarity = "Bronze" | "Silver" | "Gold" | "Diamond";
+export type CardRarity = "Common" | "Uncommon" | "Rare" | "Epic" | "Legendary";
 
 export interface PackCard {
   public_id: string;
   rarity: CardRarity;
+  variant: string | null;
   new_card: boolean;
 }
 

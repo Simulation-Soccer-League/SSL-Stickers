@@ -29,6 +29,7 @@ import {
   updateTrade,
 } from "../api/TradingApi.ts";
 import { TradeCardOptions } from "../api/UserCardApi.ts";
+import { cardDisplayName } from "../lib/cardName.ts";
 import { cld } from "../lib/cloudinary.ts";
 
 const modalStyle = {
@@ -49,10 +50,11 @@ const modalStyle = {
 };
 
 const rarityColors: Record<string, string> = {
-  Bronze: "#A97142",
-  Silver: "#C0C0C0",
-  Gold: "#FFD700",
-  Diamond: "#B9F2FF",
+  Common: "#A97142",
+  Uncommon: "#C0C0C0",
+  Rare: "#4C8DFF",
+  Epic: "#FFD700",
+  Legendary: "#B9F2FF",
 };
 
 type TradeModalProps = {
@@ -65,6 +67,7 @@ type TradeModalProps = {
 
 type CardItem = {
   card_name: string;
+  variant: string | null;
   season: number;
   api_id: string;
   uuid: string;
@@ -240,6 +243,7 @@ export default function TradeModal({
 
     setPickerSelections((current) => [...current, {
       card_name: card.card_name,
+      variant: card.variant,
       season: card.season,
       api_id: card.api_id,
       cardtype: card.cardtype,
@@ -431,11 +435,11 @@ export default function TradeModal({
                     whiteSpace: "nowrap",
                   }}
                 >
-                  {card.card_name}
+                  {cardDisplayName(card.card_name, card.variant)}
                 </Typography>
                 {!readOnly && (
                   <IconButton
-                    aria-label={`Remove ${card.card_name}`}
+                    aria-label={`Remove ${cardDisplayName(card.card_name, card.variant)}`}
                     size="small"
                     onClick={() =>
                       setSelectedCards((current) =>
@@ -802,10 +806,11 @@ export default function TradeModal({
               }}
             >
               <MenuItem value="All">All rarities</MenuItem>
-              <MenuItem value="Diamond">Diamond</MenuItem>
-              <MenuItem value="Gold">Gold</MenuItem>
-              <MenuItem value="Silver">Silver</MenuItem>
-              <MenuItem value="Bronze">Bronze</MenuItem>
+              <MenuItem value="Legendary">Legendary</MenuItem>
+              <MenuItem value="Epic">Epic</MenuItem>
+              <MenuItem value="Rare">Rare</MenuItem>
+              <MenuItem value="Uncommon">Uncommon</MenuItem>
+              <MenuItem value="Common">Common</MenuItem>
             </Select>
             <FormControlLabel
               control={
@@ -974,7 +979,7 @@ export default function TradeModal({
                         overflowWrap: "anywhere",
                       }}
                     >
-                      {card.card_name}
+                      {cardDisplayName(card.card_name, card.variant)}
                     </Typography>
                   </Button>
                 );

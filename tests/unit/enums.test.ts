@@ -12,9 +12,10 @@ test("user roles keep their stored values; the retired card_approver (2) maps to
   assert.equal(UserStatus.toValue(1), null, "names only");
 });
 
-test("card types and trade statuses are positional", () => {
-  assert.deepEqual(CardType.names.map((name) => CardType.toValue(name)), [0, 1, 2, 3]);
-  assert.equal(CardType.toName(3), "Diamond");
+test("card types are listed by tier but keep their stored values; trade statuses are positional", () => {
+  assert.deepEqual(CardType.names, ["Common", "Uncommon", "Rare", "Epic", "Legendary"]);
+  assert.deepEqual(CardType.names.map((name) => CardType.toValue(name)), [0, 1, 4, 2, 3]);
+  assert.equal(CardType.toName(3), "Legendary");
   assert.equal(TradeStatus.toName(2), "declined");
   assert.equal(TradeStatus.toValue("pending"), 0);
 });

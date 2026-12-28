@@ -5,7 +5,7 @@
 // Cloudinary layout (unchanged): approved images live at
 // <season>/<Rarity>/<api_id>, unapproved ones at <season>/Unapproved/<api_id>.
 import { unzipSync } from "fflate";
-import type { RowDataPacket } from "mysql2/promise";
+import type { PoolConnection, RowDataPacket } from "mysql2/promise";
 import { execute, query, withTransaction } from "../db.ts";
 import { CardType, UserStatus, type CardTypeName } from "../enums.ts";
 import { destroyAsset, renameAsset, setAssetFolder, uploadImage } from "../cloudinary.ts";
@@ -38,18 +38,19 @@ export class UploadError extends Error {
 
 // --- file names ----------------------------------------------------------
 
-export type ParsedCardFile = { name: string; rarity: CardTypeName; season: number; team: string | null };
+export type ParsedCardFile = { name: string; rarity: CardTypeName; season: number; team: string | null; variant: string | null };
 
-export const CARD_FILENAME_FORMAT = "<Player_Name>-<rarity>-<season>-<Team_Name>.png (team optional)";
-const MAX_TEAM_LENGTH = 100; // original_cards.team is VARCHAR(100)
+export const CARD_FILENAME_FORMAT = "<Player_Name>-<rarity>-<season>-<Team_Name>-<Label>.png (team and label optional)";
+const MAX_TEXT_LENGTH = 100; // original_cards.team and .variant are VARCHAR(100)
 
-// "<Player_Name>-<rarity>-<season>[-<Team_Name>][-<anything>].png"
+// "<Player_Name>-<rarity>-<season>[-<Team_Name>][-<Label>].png"
 //   1. name: underscores become spaces
 //   2. rarity: capitalized as in Ruby (first letter upper, rest lower)
 //   3. season: the first two consecutive digits (e.g. "S23" → 23)
 //   4. team (optional): underscores become spaces
-// Segments after the team are ignored, so two images of the same card can be
-// told apart with a suffix (e.g. "…-Team-2.png").
+//   5. label (optional): everything after the team, underscores become spaces; tells
+//      apart cards that are otherwise the same. Without a team, leave its segment
+//      empty ("…-S23--All_Star.png").
 export function parseCardFilename(basename: string): ParsedCardFile | null {
   const parts = basename.replace(/\.png$/i, "").split("-");
   if (parts.length < 3) return null;
@@ -58,10 +59,11 @@ export function parseCardFilename(basename: string): ParsedCardFile | null {
   const rarity = parts[1].charAt(0).toUpperCase() + parts[1].slice(1).toLowerCase();
   const season = /\d\d/.exec(parts[2])?.[0];
   const team = (parts[3] ?? "").replace(/_/g, " ").trim() || null;
+  const variant = parts.slice(4).join("-").replace(/_/g, " ").trim() || null;
   if (!name || CardType.toValue(rarity) === null || !season) return null;
-  if (team && team.length > MAX_TEAM_LENGTH) return null;
+  if ((team?.length ?? 0) > MAX_TEXT_LENGTH || (variant?.length ?? 0) > MAX_TEXT_LENGTH) return null;
   // Number() keeps folder names consistent with the integer season stored in the database.
-  return { name, rarity: rarity as CardTypeName, season: Number(season), team };
+  return { name, rarity: rarity as CardTypeName, season: Number(season), team, variant };
 }
 
 // --- ZIP reading ---------------------------------------------------------
@@ -122,7 +124,7 @@ export function readCardZip(zip: Uint8Array): CardImage[] {
 // --- rows ----------------------------------------------------------------
 
 type OriginalRow = Omit<OriginalCard, "cardtype"> & { cardtype: number | null } & RowDataPacket;
-const COLUMNS = "id, created_at, updated_at, name, cardtype, approved, api_id, season, team";
+const COLUMNS = "id, created_at, updated_at, name, cardtype, approved, api_id, season, team, variant";
 const toJson = (row: OriginalRow): OriginalCard => ({ ...row, cardtype: CardType.toName(row.cardtype) });
 
 const unapprovedPath = (card: { season: number | null; api_id: string | null }) => `${card.season}/Unapproved/${card.api_id}`;
@@ -138,10 +140,46 @@ async function compensate(description: string, fn: () => Promise<unknown>) {
   }
 }
 
+// --- duplicates ----------------------------------------------------------
+
+type CardIdentity = { name: string | null; cardtype: number | null; season: number | null; team: string | null; variant: string | null };
+
+// Cards are duplicates when all of these match, ignoring case.
+const identityKey = (card: CardIdentity) => {
+  const text = (value: string | null) => value?.normalize("NFC").trim().toLowerCase() || null;
+  return JSON.stringify([text(card.name), card.cardtype, card.season, text(card.team), text(card.variant)]);
+};
+
+// Rejects images whose card already exists (approved or waiting for review) or
+// appears earlier in the same ZIP. With a connection, locks the cards read, so
+// concurrent uploads of the same ZIP can't both insert.
+async function rejectDuplicates(images: CardImage[], conn?: PoolConnection) {
+  const existing = await query<CardIdentity & RowDataPacket>(
+    `SELECT name, cardtype, season, team, variant FROM original_cards WHERE season IN (?)${conn ? " FOR UPDATE" : ""}`,
+    [[...new Set(images.map((image) => image.season))]],
+    conn,
+  );
+  const seen = new Set(existing.map(identityKey));
+  const duplicates: string[] = [];
+  for (const image of images) {
+    const k = identityKey({ ...image, cardtype: CardType.toValue(image.rarity) });
+    if (seen.has(k)) duplicates.push(image.filename);
+    seen.add(k);
+  }
+  if (duplicates.length) {
+    throw new UploadError(
+      422,
+      "Duplicate cards: these already exist or appear twice in the ZIP. Remove them, or add a different label after the team. No cards were added",
+      { files: duplicates },
+    );
+  }
+}
+
 // --- upload --------------------------------------------------------------
 
 export async function uploadCards(user: StickersUser, zip: Uint8Array): Promise<OriginalCard[]> {
   const images = readCardZip(zip);
+  await rejectDuplicates(images);
   // Admins publish directly; moderators' uploads go to the review queue.
   const approved = user.status === UserStatus.toValue("admin");
 
@@ -164,12 +202,14 @@ export async function uploadCards(user: StickersUser, zip: Uint8Array): Promise<
 
   try {
     return await withTransaction(async (conn) => {
+      // Again, in case another upload added the same cards meanwhile.
+      await rejectDuplicates(images, conn);
       const cards: OriginalCard[] = [];
       for (const image of uploaded) {
         const { insertId } = await execute(
-          `INSERT INTO original_cards (name, cardtype, approved, api_id, season, team, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
-          [image.name, CardType.toValue(image.rarity), approved, image.apiId, image.season, image.team],
+          `INSERT INTO original_cards (name, cardtype, approved, api_id, season, team, variant, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+          [image.name, CardType.toValue(image.rarity), approved, image.apiId, image.season, image.team, image.variant],
           conn,
         );
         const [row] = await query<OriginalRow>(`SELECT ${COLUMNS} FROM original_cards WHERE id = ?`, [insertId], conn);

@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS `original_cards` (
   `api_id` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   `season` int DEFAULT NULL,
   `team` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `variant` varchar(100) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
@@ -107,4 +108,5 @@ INSERT IGNORE INTO `schema_migrations` (`version`) VALUES
   ('20260613000000'),
   ('20261015000000'),
   ('20261016000000'),
-  ('20261016010000');
+  ('20261016010000'),
+  ('20261228000000');

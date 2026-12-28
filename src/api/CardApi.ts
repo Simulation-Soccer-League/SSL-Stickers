@@ -5,11 +5,12 @@ import { apiRequest } from "../lib/request.ts";
 export type OriginalCard = {
   id: number;
   name: string | null;
-  cardtype: "Bronze" | "Silver" | "Gold" | "Diamond";
+  cardtype: "Common" | "Uncommon" | "Rare" | "Epic" | "Legendary";
   approved: boolean;
   api_id: string;
   season: number;
   team: string | null;
+  variant: string | null;
   created_at: string;
   updated_at: string;
 };

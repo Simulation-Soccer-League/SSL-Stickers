@@ -7,19 +7,25 @@ import { NoCardsForRarityError, approvedCardsByRarity, grantCard, ownsCard, pick
 
 export const CARDS_PER_PACK = 5;
 
-// PackCreation#pack_rarities (PR #5 odds): roll in [0, 100):
-// Diamond < 0.5 (0.5%), Gold < 3 (2.5%), Silver < 20 (17%), otherwise Bronze (80%).
+// Roll in [0, 100): Legendary < 0.5 (0.5%), Epic < 3 (2.5%), Rare < 10 (7%),
+// Uncommon < 30 (20%), otherwise Common (70%).
 export function rarityForRoll(roll: number): CardTypeName {
-  if (roll < 0.5) return "Diamond";
-  if (roll < 3.0) return "Gold";
-  if (roll < 20.0) return "Silver";
-  return "Bronze";
+  if (roll < 0.5) return "Legendary";
+  if (roll < 3.0) return "Epic";
+  if (roll < 10.0) return "Rare";
+  if (roll < 30.0) return "Uncommon";
+  return "Common";
+}
+
+// The rolled rarity, or the closest lower one that has cards; null if none does.
+export function availableRarity(rolled: CardTypeName, hasCards: (rarity: CardTypeName) => boolean): CardTypeName | null {
+  return CardType.names.slice(0, CardType.names.indexOf(rolled) + 1).reverse().find(hasCards) ?? null;
 }
 
 // Cryptographically random roll in [0, 100) with 0.0001 resolution (the thresholds are exact).
 export const randomRoll = () => randomInt(1_000_000) / 10_000;
 
-export type PackCard = { public_id: string; rarity: CardTypeName; new_card: boolean };
+export type PackCard = { public_id: string; rarity: CardTypeName; variant: string | null; new_card: boolean };
 
 export class NoPacksError extends Error {}
 
@@ -36,15 +42,15 @@ export async function openPack(userId: number): Promise<{ cards: PackCard[]; pac
     const approved = await approvedCardsByRarity(conn);
     const cards: PackCard[] = [];
     for (let i = 0; i < CARDS_PER_PACK; i++) {
-      const rarity = rarityForRoll(randomRoll());
-      const candidates = approved.get(CardType.toValue(rarity)!) ?? [];
+      const rolled = rarityForRoll(randomRoll());
+      const rarity = availableRarity(rolled, (name) => approved.has(CardType.toValue(name)!));
       // Rolls back the whole pack; the user keeps it.
-      if (candidates.length === 0) throw new NoCardsForRarityError(rarity);
-      const card = pick(candidates);
+      if (rarity === null) throw new NoCardsForRarityError(rolled);
+      const card = pick(approved.get(CardType.toValue(rarity)!)!);
 
       const newCard = !(await ownsCard(userId, card, conn));
       await grantCard(userId, card, conn);
-      cards.push({ public_id: `${card.season}/${card.cardtype}/${card.api_id}`, rarity, new_card: newCard });
+      cards.push({ public_id: `${card.season}/${card.cardtype}/${card.api_id}`, rarity, variant: card.variant, new_card: newCard });
     }
 
     // Like Rails' decrement! (update_counters): adjusts the counter without touching updated_at.

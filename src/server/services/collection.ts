@@ -3,7 +3,7 @@
 // logic in the Rails UserCardsController.
 import type { RowDataPacket } from "mysql2/promise";
 import { query } from "../db.ts";
-import { CardType, type CardTypeName } from "../enums.ts";
+import { CardType, cardTypeRank, type CardTypeName } from "../enums.ts";
 import { binToUuid } from "../uuid.ts";
 import { lockedCardIds } from "./tradeLocks.ts";
 
@@ -13,6 +13,7 @@ export type GroupedCard = {
   cardtype: CardTypeName | null;
   season: number | null;
   team: string | null;
+  variant: string | null;
   owned_count: number;
 };
 
@@ -21,6 +22,7 @@ export type TradeCardOption = {
   season: number | null;
   api_id: string | null;
   cardtype: CardTypeName | null;
+  variant: string | null;
   owned_count: number;
   uuids: string[];
   current_user_owns: boolean;
@@ -68,7 +70,7 @@ function compareTeams(left: string | null, right: string | null, direction: numb
   return compareText(left, right) * direction;
 }
 
-const rarityValue = (card: GroupedCard) => CardType.toValue(card.cardtype) ?? -1;
+const rarityRank = (card: GroupedCard) => cardTypeRank(card.cardtype);
 
 export function sortCards(cards: GroupedCard[], sort: string | null): GroupedCard[] {
   const raw = sort ?? "";
@@ -88,10 +90,10 @@ export function sortCards(cards: GroupedCard[], sort: string | null): GroupedCar
         comparison = sign(left.owned_count - right.owned_count) * direction;
         break;
       case "rarity":
-        comparison = sign(rarityValue(left) - rarityValue(right)) * direction;
+        comparison = sign(rarityRank(left) - rarityRank(right)) * direction;
         break;
       default:
-        comparison = sign(rarityValue(left) - rarityValue(right)) * -1;
+        comparison = sign(rarityRank(left) - rarityRank(right)) * -1;
     }
     if (comparison !== 0) return comparison;
 
@@ -152,34 +154,41 @@ function inList(column: string, values: unknown[]): { sql: string; params: unkno
   return { sql: parts.length ? `(${parts.join(" OR ")})` : "1 = 0", params: present.length ? [present] : [] };
 }
 
-// teams_by_card: the lexicographically greatest original_cards.team for each (api_id, season).
-async function teamsByCard(groups: GroupRow[]): Promise<Map<string, string>> {
-  const teams = new Map<string, string>();
-  if (groups.length === 0) return teams;
-  const apiIds = inList("api_id", groups.map((g) => g.api_id));
-  const seasons = inList("season", groups.map((g) => g.season));
-  const rows = await query<RowDataPacket & { api_id: string | null; season: number | null; team: string | null }>(
-    `SELECT api_id, season, team FROM original_cards WHERE ${apiIds.sql} AND ${seasons.sql}`,
-    [...apiIds.params, ...seasons.params],
-  );
-  for (const row of rows) {
-    if (row.team == null) continue;
-    const k = key(row.api_id, row.season);
-    const current = teams.get(k);
-    if (current === undefined || row.team > current) teams.set(k, row.team);
+// Team and variant of owned cards, from their original cards. As in Rails' teams_by_card,
+// the lexicographically greatest value wins if several originals share (api_id, season).
+export async function cardLabels(cards: { api_id: string | null; season: number | null }[]) {
+  type Labels = { team: string | null; variant: string | null };
+  const labels = new Map<string, Labels>();
+  if (cards.length > 0) {
+    const apiIds = inList("api_id", cards.map((c) => c.api_id));
+    const seasons = inList("season", cards.map((c) => c.season));
+    const rows = await query<RowDataPacket & Labels & { api_id: string | null; season: number | null }>(
+      `SELECT api_id, season, team, variant FROM original_cards WHERE ${apiIds.sql} AND ${seasons.sql}`,
+      [...apiIds.params, ...seasons.params],
+    );
+    const greatest = (a: string | null, b: string | null) => (a === null || (b !== null && b > a) ? b : a);
+    for (const row of rows) {
+      const k = key(row.api_id, row.season);
+      const current = labels.get(k);
+      labels.set(k, {
+        team: greatest(current?.team ?? null, row.team),
+        variant: greatest(current?.variant ?? null, row.variant),
+      });
+    }
   }
-  return teams;
+  return (card: { api_id: string | null; season: number | null }): Labels =>
+    labels.get(key(card.api_id, card.season)) ?? { team: null, variant: null };
 }
 
 async function groupedOwnedCards(userId: number, name: string | null, sort: string | null) {
   const groups = await ownedGroups(userId, name);
-  const teams = await teamsByCard(groups);
+  const labels = await cardLabels(groups);
   const cards = groups.map((group) => ({
     card_name: group.card_name,
     api_id: group.api_id,
     cardtype: CardType.toName(group.cardtype),
     season: group.season,
-    team: teams.get(key(group.api_id, group.season)) ?? null,
+    ...labels(group),
     owned_count: Number(group.owned_count),
   }));
   return { cards: sortCards(cards, sort), count: groups.length };
@@ -198,25 +207,16 @@ export async function ownedGroupCount(userId: number): Promise<number> {
 // --- full catalogue ------------------------------------------------------
 
 async function catalogueWithOwnership(userId: number, name: string | null, sort: string | null) {
-  // Latest approved original card per (name, cardtype, season).
-  const latest = await query<RowDataPacket & { id: number }>(
-    "SELECT MAX(id) AS id FROM original_cards WHERE approved = TRUE GROUP BY name, cardtype, season",
-  );
-  if (latest.length === 0) return { cards: [] as GroupedCard[], count: 0 };
-
   const filter = nameFilter("name", name);
   const originals = await query<
-    RowDataPacket & { name: string | null; api_id: string | null; cardtype: number | null; season: number | null; team: string | null }
-  >(`SELECT name, api_id, cardtype, season, team FROM original_cards WHERE id IN (?)${filter.sql} ORDER BY id`, [
-    latest.map((row) => row.id),
-    ...filter.params,
-  ]);
+    RowDataPacket & { name: string | null; api_id: string | null; cardtype: number | null; season: number | null; team: string | null; variant: string | null }
+  >(`SELECT name, api_id, cardtype, season, team, variant FROM original_cards WHERE approved = TRUE${filter.sql} ORDER BY id`, filter.params);
 
-  const owned = await query<RowDataPacket & { card_name: string | null; season: number | null; cardtype: number | null; n: number }>(
-    "SELECT card_name, season, cardtype, COUNT(*) AS n FROM user_cards WHERE user_id = ? GROUP BY card_name, season, cardtype",
+  const owned = await query<RowDataPacket & { api_id: string | null; season: number | null; cardtype: number | null; n: number }>(
+    "SELECT api_id, season, cardtype, COUNT(*) AS n FROM user_cards WHERE user_id = ? GROUP BY api_id, season, cardtype",
     [userId],
   );
-  const ownedCounts = new Map(owned.map((row) => [key(row.card_name, row.season, row.cardtype), Number(row.n)]));
+  const ownedCounts = new Map(owned.map((row) => [key(row.api_id, row.season, row.cardtype), Number(row.n)]));
 
   const cards = originals.map((card) => ({
     card_name: card.name,
@@ -224,7 +224,8 @@ async function catalogueWithOwnership(userId: number, name: string | null, sort:
     cardtype: CardType.toName(card.cardtype),
     season: card.season,
     team: card.team,
-    owned_count: ownedCounts.get(key(card.name, card.season, card.cardtype)) ?? 0,
+    variant: card.variant,
+    owned_count: ownedCounts.get(key(card.api_id, card.season, card.cardtype)) ?? 0,
   }));
   return { cards: sortCards(cards, sort), count: cards.length };
 }
@@ -258,10 +259,11 @@ export async function tradeCardOptions(targetUserId: number, currentUserId: numb
   >(
     `SELECT uuid, card_name, season, api_id, cardtype FROM user_cards
       WHERE user_id = ?${locked.length ? " AND uuid NOT IN (?)" : ""}
-      ORDER BY cardtype DESC, card_name ASC`,
-    locked.length ? [targetUserId, locked] : [targetUserId],
+      ORDER BY FIELD(cardtype, ?) DESC, card_name ASC`,
+    [targetUserId, ...(locked.length ? [locked] : []), CardType.names.map((name) => CardType.toValue(name))],
   );
 
+  const labels = await cardLabels(cards);
   const groups = new Map<string, TradeCardOption>();
   for (const card of cards) {
     const k = key(card.card_name, card.season, card.api_id, card.cardtype);
@@ -272,6 +274,7 @@ export async function tradeCardOptions(targetUserId: number, currentUserId: numb
         season: card.season,
         api_id: card.api_id,
         cardtype: CardType.toName(card.cardtype),
+        variant: labels(card).variant,
         owned_count: 0,
         uuids: [],
         current_user_owns: currentKeys.has(k),

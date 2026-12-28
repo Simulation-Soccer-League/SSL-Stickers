@@ -3,6 +3,7 @@ import Box from "@mui/material/Box";
 import TextField from "@mui/material/TextField";
 import Paper from "@mui/material/Paper";
 import { CardsWithParams } from "../api/UserCardApi.ts";
+import { cardDisplayName } from "../lib/cardName.ts";
 import { cld } from "../lib/cloudinary.ts";
 import { AdvancedImage, placeholder, lazyload } from "@cloudinary/react";
 import type { CloudinaryImage } from "@cloudinary/url-gen";
@@ -30,6 +31,7 @@ interface Cards {
   cardtype: string;
   season: number;
   team: string | null;
+  variant: string | null;
   owned_count: number;
 }
 
@@ -286,10 +288,11 @@ export default function FixedBottomNavigation() {
   }, [filters, page]);
 
   const cardTypeColor: Record<string, string> = {
-    Bronze: "#A97142",
-    Silver: "silver",
-    Gold: "gold",
-    Diamond: "#b9f2ff",
+    Common: "#A97142",
+    Uncommon: "silver",
+    Rare: "#4C8DFF",
+    Epic: "gold",
+    Legendary: "#b9f2ff",
   };
 
   const handleChangePage = (
@@ -427,10 +430,10 @@ export default function FixedBottomNavigation() {
                   Cards (Owned Least-Most)
                 </MenuItem>
                 <MenuItem value="rarity_desc">
-                  Rarity (Diamond-Bronze)
+                  Rarity (Legendary-Common)
                 </MenuItem>
                 <MenuItem value="rarity_asc">
-                  Rarity (Bronze-Diamond)
+                  Rarity (Common-Legendary)
                 </MenuItem>
               </Select>
             </FormControl>
@@ -477,6 +480,7 @@ export default function FixedBottomNavigation() {
                       cardtype,
                       season,
                       team,
+                      variant,
                       owned_count,
                     },
                     index,
@@ -491,6 +495,7 @@ export default function FixedBottomNavigation() {
                           cardtype,
                           season,
                           team,
+                          variant,
                           owned_count,
                         });
                         handleOpen();
@@ -552,7 +557,7 @@ export default function FixedBottomNavigation() {
                         cldImg={cld.image(
                           `${season}/${cardtype}/${api_id}`,
                         )}
-                        alt={card_name}
+                        alt={cardDisplayName(card_name, variant)}
                         style={{
                           display: "block",
                           width: "100%",
@@ -585,7 +590,7 @@ export default function FixedBottomNavigation() {
                             overflowWrap: "anywhere",
                           }}
                         >
-                          {card_name}
+                          {cardDisplayName(card_name, variant)}
                         </Typography>
                         <Typography
                           component="span"
@@ -708,7 +713,7 @@ export default function FixedBottomNavigation() {
                   component="h2"
                   sx={{ fontWeight: 700 }}
                 >
-                  {selectedCard.card_name}
+                  {cardDisplayName(selectedCard.card_name, selectedCard.variant)}
                 </Typography>
                 <Typography
                   id="modal-modal-description"

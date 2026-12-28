@@ -61,17 +61,17 @@ test("the review queue keeps the Rails response for admins; moderators no longer
 
 test("moderators' uploads go to the review queue", async () => {
   const client = await clientFor(MODERATOR);
-  const res = await upload(client, zipOf({ ...pngs("John_Doe-gold-S23.png", "Jane-Silver-23x.png"), "__MACOSX/._John_Doe-gold-S23.png": new Uint8Array([0]) }));
+  const res = await upload(client, zipOf({ ...pngs("John_Doe-epic-S23.png", "Jane-Uncommon-23x.png"), "__MACOSX/._John_Doe-epic-S23.png": new Uint8Array([0]) }));
   assert.equal(res.status, 201, JSON.stringify(res.body));
   assert.equal(res.body.length, 2);
 
   const [john, jane] = res.body;
   assert.deepEqual(
     { name: john.name, cardtype: john.cardtype, season: john.season, approved: john.approved, team: john.team },
-    { name: "John Doe", cardtype: "Gold", season: 23, approved: false, team: null },
+    { name: "John Doe", cardtype: "Epic", season: 23, approved: false, team: null },
   );
   assert.equal(jane.name, "Jane", "names without underscores are kept (Rails stored nil)");
-  assert.equal(jane.cardtype, "Silver");
+  assert.equal(jane.cardtype, "Uncommon");
   assert.ok(fake.assets.has(`23/Unapproved/${john.api_id}`));
   assert.ok(fake.assets.has(`23/Unapproved/${jane.api_id}`));
   assert.equal(uploadCalls(), 2, "macOS metadata entries are skipped");
@@ -83,17 +83,17 @@ test("moderators' uploads go to the review queue", async () => {
 });
 
 test("admins' uploads are approved immediately", async () => {
-  const res = await upload(await clientFor(ADMIN), zipOf(pngs("Ana_Lopez-DIAMOND-season07.png")));
+  const res = await upload(await clientFor(ADMIN), zipOf(pngs("Ana_Lopez-LEGENDARY-season07.png")));
   assert.equal(res.status, 201);
   const [card] = res.body;
-  assert.deepEqual([card.approved, card.cardtype, card.season], [true, "Diamond", 7]);
-  assert.ok(fake.assets.has(`7/Diamond/${card.api_id}`), "folder uses the integer season, matching display URLs");
+  assert.deepEqual([card.approved, card.cardtype, card.season], [true, "Legendary", 7]);
+  assert.ok(fake.assets.has(`7/Legendary/${card.api_id}`), "folder uses the integer season, matching display URLs");
 });
 
 test("the team comes from the optional fourth filename segment, including accented names", async () => {
   const res = await upload(
     await clientFor(ADMIN),
-    zipOf(pngs("Ana_Lopez-gold-S23-Xelajú_Cósmico_FC.png", "Bo_Li-gold-S23-Xelajú_Cósmico_FC-2.png", "Cy_Ng-silver-23.png")),
+    zipOf(pngs("Ana_Lopez-epic-S23-Xelajú_Cósmico_FC.png", "Bo_Li-epic-S23-Xelajú_Cósmico_FC-2.png", "Cy_Ng-uncommon-23.png")),
   );
   assert.equal(res.status, 201, JSON.stringify(res.body));
   assert.deepEqual(
@@ -104,18 +104,89 @@ test("the team comes from the optional fourth filename segment, including accent
   assert.deepEqual(stored.map((r) => r.team), ["Xelajú Cósmico FC", "Xelajú Cósmico FC", null]);
 });
 
+test("a label keeps two cards of one player apart everywhere", async () => {
+  const admin = await clientFor(ADMIN);
+  const res = await upload(admin, zipOf(pngs("Ana_Lopez-epic-S23-FC_A.png", "Ana_Lopez-epic-S23-FC_A-All_Star.png", "Ana_Lopez-epic-S23--Rookie.png")));
+  assert.equal(res.status, 201, JSON.stringify(res.body));
+  type Card = { api_id: string; variant: string | null; owned_count: number };
+  assert.deepEqual(res.body.map((c: Card) => c.variant), [null, "All Star", "Rookie"]);
+
+  // Own two copies of the All Star card only.
+  const allStar = res.body[1];
+  const uuids = [crypto.randomUUID(), crypto.randomUUID()];
+  for (const uuid of uuids) {
+    await db.execute(
+      `INSERT INTO user_cards (uuid, user_id, cardtype, season, api_id, card_name, created_at, updated_at)
+       VALUES (UNHEX(REPLACE(?, '-', '')), ?, 2, 23, ?, 'Ana Lopez', UTC_TIMESTAMP(6), UTC_TIMESTAMP(6))`,
+      [uuid, ADMIN.id, allStar.api_id],
+    );
+  }
+  const list = async (path: string, fields: Record<string, string>) => {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    return (await admin.post(path, form)).body;
+  };
+  const catalogue = await list("/api/v1/cards_with_params", { name: "Ana Lopez", sort: "", page: "1", per_page: "10", include_unowned: "true" });
+  assert.equal(catalogue.count, 3);
+  assert.deepEqual(
+    Object.fromEntries(catalogue.cards.map((c: Card) => [String(c.variant), c.owned_count])),
+    { null: 0, "All Star": 2, Rookie: 0 },
+    "each card is listed with its own count",
+  );
+  const owned = await list("/api/v1/cards_with_params", { name: "Ana Lopez", sort: "", page: "1", per_page: "10", include_unowned: "false" });
+  assert.deepEqual(owned.cards.map((c: Card) => [c.variant, c.owned_count]), [["All Star", 2]]);
+  const options = await list("/api/v1/cards_by_rarity", { visual: "true" });
+  assert.deepEqual(options.filter((c: Card) => c.api_id === allStar.api_id).map((c: Card) => c.variant), ["All Star"]);
+
+  const trade = await admin.post("/api/v1/trades", { combinedCards: [uuids[0]], receiver: "Test1" });
+  assert.equal(trade.status, 201, JSON.stringify(trade.body));
+  assert.equal((await admin.get(`/api/v1/trades/${trade.body.id}`)).body.user_trade_items[0].variant, "All Star");
+
+  // Packs report it too.
+  await db.execute("UPDATE original_cards SET approved = (id = ?), cardtype = IF(id = ?, 0, cardtype)", [allStar.id, allStar.id]);
+  await db.execute("UPDATE users SET packs_available = 1 WHERE id = ?", [ADMIN.id]);
+  assert.equal((await admin.post("/api/v1/pack")).body.cards[0].variant, "All Star");
+});
+
+test("exact duplicates are rejected and listed; a different label is accepted", async () => {
+  const moderator = await clientFor(MODERATOR);
+  assert.equal((await upload(moderator, zipOf(pngs("Ana_Lopez-epic-S23-FC_A.png")))).status, 201);
+  const before = { rows: (await originals()).length, uploads: uploadCalls() };
+
+  const existing = await upload(await clientFor(ADMIN), zipOf(pngs("ana_lopez-EPIC-23-fc_a.png", "New_Player-epic-S23.png")));
+  assert.equal(existing.status, 422);
+  assert.match(existing.body.error, /^Duplicate cards/);
+  assert.deepEqual(existing.body.files, ["ana_lopez-EPIC-23-fc_a.png"], "also matches cards waiting for review");
+
+  const sameZip = await upload(moderator, zipOf(pngs("Bo_Li-epic-S23-FC_A-2.png", "bo_li-epic-23-FC_A-2.png")));
+  assert.deepEqual([sameZip.status, sameZip.body.files], [422, ["bo_li-epic-23-FC_A-2.png"]]);
+  assert.deepEqual({ rows: (await originals()).length, uploads: uploadCalls() }, before, "nothing was added or uploaded");
+
+  const others = pngs("Ana_Lopez-epic-S23-FC_A-2.png", "Ana_Lopez-rare-S23-FC_A.png", "Ana_Lopez-epic-S24-FC_A.png", "Ana_Lopez-epic-S23-FC_B.png");
+  assert.equal((await upload(moderator, zipOf(others))).status, 201);
+});
+
+test("the same ZIP uploaded twice at once is only added once", async () => {
+  const client = await clientFor(MODERATOR);
+  const zip = zipOf(pngs("Ana_Lopez-epic-S23-FC_A.png"));
+  const results = await Promise.all([upload(client, zip), upload(client, zip)]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [201, 422]);
+  assert.equal((await originals("name = 'Ana Lopez'")).length, 1);
+  assert.equal(fake.assets.size, 1, "the rejected copy's image is removed");
+});
+
 test("invalid uploads are rejected before anything reaches Cloudinary", async () => {
   const client = await clientFor(MODERATOR);
-  const tooMany = Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`P${i}_X-bronze-23.png`, new Uint8Array(PNG)]));
+  const tooMany = Object.fromEntries(Array.from({ length: 201 }, (_, i) => [`P${i}_X-common-23.png`, new Uint8Array(PNG)]));
   const cases: [Uint8Array | null, number, RegExp][] = [
     [null, 422, /A ZIP file is required/],
     [new TextEncoder().encode("not a zip"), 422, /not a valid ZIP/],
     [zipOf({}), 422, /no card images/],
-    [zipOf({ ...pngs("Good_Card-gold-23.png"), "notes.txt": new Uint8Array([1]) }), 422, /Every file must be a PNG/],
-    [zipOf(pngs("Good_Card-gold-23.png", "Bad_Card-platinum-23.png")), 422, /Every file must be a PNG/],
-    [zipOf(pngs("No_Season-gold-SX.png")), 422, /Every file must be a PNG/],
-    [zipOf(pngs("TwoParts-gold.png")), 422, /Every file must be a PNG/],
-    [zipOf({ "Fake_Png-gold-23.png": new TextEncoder().encode("GIF89a") }), 422, /not valid PNG/],
+    [zipOf({ ...pngs("Good_Card-epic-23.png"), "notes.txt": new Uint8Array([1]) }), 422, /Every file must be a PNG/],
+    [zipOf(pngs("Good_Card-epic-23.png", "Bad_Card-platinum-23.png")), 422, /Every file must be a PNG/],
+    [zipOf(pngs("No_Season-epic-SX.png")), 422, /Every file must be a PNG/],
+    [zipOf(pngs("TwoParts-epic.png")), 422, /Every file must be a PNG/],
+    [zipOf({ "Fake_Png-epic-23.png": new TextEncoder().encode("GIF89a") }), 422, /not valid PNG/],
     [zipOf(tooMany), 422, /more than 200 files/],
   ];
   for (const [zip, status, message] of cases) {
@@ -123,26 +194,26 @@ test("invalid uploads are rejected before anything reaches Cloudinary", async ()
     assert.equal(res.status, status, JSON.stringify(res.body));
     assert.match(res.body.error, message);
   }
-  const bad = await upload(client, zipOf({ ...pngs("Good_Card-gold-23.png"), "dir/notes.txt": new Uint8Array([1]) }));
+  const bad = await upload(client, zipOf({ ...pngs("Good_Card-epic-23.png"), "dir/notes.txt": new Uint8Array([1]) }));
   assert.deepEqual(bad.body.files, ["notes.txt"]);
 
   assert.equal(uploadCalls(), 0);
   assert.equal((await originals("approved = FALSE")).length, 0);
 
-  assert.equal((await upload(new Client(), zipOf(pngs("A_B-gold-23.png")))).status, 401);
-  assert.deepEqual(await upload(await clientFor(NORMAL), zipOf(pngs("A_B-gold-23.png"))).then((r) => [r.status, r.body]), [
+  assert.equal((await upload(new Client(), zipOf(pngs("A_B-epic-23.png")))).status, 401);
+  assert.deepEqual(await upload(await clientFor(NORMAL), zipOf(pngs("A_B-epic-23.png"))).then((r) => [r.status, r.body]), [
     403,
     { error: "You do not have permission to do that" },
   ], "regular users cannot upload");
-  assert.equal((await upload(await clientFor(MODERATOR, "https://evil.example"), zipOf(pngs("A_B-gold-23.png")))).status, 403);
+  assert.equal((await upload(await clientFor(MODERATOR, "https://evil.example"), zipOf(pngs("A_B-epic-23.png")))).status, 403);
   assert.equal(uploadCalls(), 0);
 });
 
 test("a failed upload removes the images already uploaded and adds no cards", async () => {
   fake.failNext("upload", { after: 2 });
-  const res = await upload(await clientFor(MODERATOR), zipOf(pngs("A_One-gold-23.png", "B_Two-gold-23.png", "C_Three-gold-23.png")));
+  const res = await upload(await clientFor(MODERATOR), zipOf(pngs("A_One-epic-23.png", "B_Two-epic-23.png", "C_Three-epic-23.png")));
   assert.equal(res.status, 502);
-  assert.match(res.body.error, /^Uploading C_Three-gold-23\.png to Cloudinary failed; no cards were added$/);
+  assert.match(res.body.error, /^Uploading C_Three-epic-23\.png to Cloudinary failed; no cards were added$/);
   assert.equal(fake.assets.size, 0, "uploaded images were destroyed");
   assert.equal(fake.calls.filter((c) => c.action === "destroy").length, 2);
   assert.equal((await originals("approved = FALSE")).length, 0);
@@ -165,19 +236,19 @@ test("only admins can see the queue, approve, or delete", async () => {
 });
 
 async function queueTwo() {
-  const res = await upload(await clientFor(MODERATOR), zipOf(pngs("A_One-gold-23.png", "B_Two-silver-23.png")));
+  const res = await upload(await clientFor(MODERATOR), zipOf(pngs("A_One-epic-23.png", "B_Two-uncommon-23.png")));
   assert.equal(res.status, 201);
   return res.body as { id: number; api_id: string }[];
 }
 
 test("approving moves images to the rarity folder and marks the cards approved", async () => {
-  const [gold, silver] = await queueTwo();
-  const res = await (await clientFor(ADMIN)).post("/api/v1/approved", { ids: [gold.id, silver.id] });
+  const [epic, uncommon] = await queueTwo();
+  const res = await (await clientFor(ADMIN)).post("/api/v1/approved", { ids: [epic.id, uncommon.id] });
   assert.equal(res.status, 200, JSON.stringify(res.body));
   assert.equal(res.body.length, 2);
-  assert.deepEqual(fake.assets.get(`23/Gold/${gold.api_id}`)?.asset_folder, "23/Gold", "same folder convention as existing images");
-  assert.ok(fake.assets.has(`23/Silver/${silver.api_id}`));
-  assert.equal(fake.assets.has(`23/Unapproved/${gold.api_id}`), false);
+  assert.deepEqual(fake.assets.get(`23/Epic/${epic.api_id}`)?.asset_folder, "23/Epic", "same folder convention as existing images");
+  assert.ok(fake.assets.has(`23/Uncommon/${uncommon.api_id}`));
+  assert.equal(fake.assets.has(`23/Unapproved/${epic.api_id}`), false);
   assert.equal((await originals("approved = FALSE")).length, 0);
   assert.deepEqual((await (await clientFor(ADMIN)).get("/api/v1/unapproved")).body, { all_cards: [] });
 });
@@ -197,29 +268,29 @@ test("approval validates ids and refuses already-approved cards", async () => {
 });
 
 test("a failed rename restores the image folder and leaves the card unapproved; other cards still succeed", async () => {
-  const [gold, silver] = await queueTwo();
+  const [epic, uncommon] = await queueTwo();
   fake.failNext("rename");
-  const res = await (await clientFor(ADMIN)).post("/api/v1/approved", { ids: [gold.id, silver.id] });
+  const res = await (await clientFor(ADMIN)).post("/api/v1/approved", { ids: [epic.id, uncommon.id] });
   assert.equal(res.status, 502);
-  assert.deepEqual(res.body.approved, [silver.id]);
-  assert.deepEqual(res.body.failed.map((f: { id: number }) => f.id), [gold.id]);
+  assert.deepEqual(res.body.approved, [uncommon.id]);
+  assert.deepEqual(res.body.failed.map((f: { id: number }) => f.id), [epic.id]);
 
-  assert.equal(fake.assets.get(`23/Unapproved/${gold.api_id}`)?.asset_folder, "23/Unapproved", "folder restored");
-  assert.ok(fake.assets.has(`23/Silver/${silver.api_id}`));
-  const rows = await originals(`id IN (${gold.id}, ${silver.id})`);
-  assert.deepEqual(rows.map((r) => [r.id, r.approved]), [[gold.id, false], [silver.id, true]]);
+  assert.equal(fake.assets.get(`23/Unapproved/${epic.api_id}`)?.asset_folder, "23/Unapproved", "folder restored");
+  assert.ok(fake.assets.has(`23/Uncommon/${uncommon.api_id}`));
+  const rows = await originals(`id IN (${epic.id}, ${uncommon.id})`);
+  assert.deepEqual(rows.map((r) => [r.id, r.approved]), [[epic.id, false], [uncommon.id, true]]);
 
   // The failed card can be approved on retry.
-  assert.equal((await (await clientFor(ADMIN)).post("/api/v1/approved", { ids: [gold.id] })).status, 200);
+  assert.equal((await (await clientFor(ADMIN)).post("/api/v1/approved", { ids: [epic.id] })).status, 200);
 });
 
 test("deleting removes unapproved images and rows", async () => {
-  const [gold, silver] = await queueTwo();
-  fake.assets.delete(`23/Unapproved/${silver.api_id}`); // already gone from Cloudinary
-  const res = await (await clientFor(ADMIN)).post("/api/v1/delete_cards", { ids: [gold.id, silver.id] });
+  const [epic, uncommon] = await queueTwo();
+  fake.assets.delete(`23/Unapproved/${uncommon.api_id}`); // already gone from Cloudinary
+  const res = await (await clientFor(ADMIN)).post("/api/v1/delete_cards", { ids: [epic.id, uncommon.id] });
   assert.deepEqual([res.status, res.body], [200, null]);
   assert.equal(fake.assets.size, 0);
-  assert.equal((await originals(`id IN (${gold.id}, ${silver.id})`)).length, 0);
+  assert.equal((await originals(`id IN (${epic.id}, ${uncommon.id})`)).length, 0);
 });
 
 test("delete refuses approved cards and keeps rows whose image could not be destroyed", async () => {
@@ -228,11 +299,11 @@ test("delete refuses approved cards and keeps rows whose image could not be dest
   assert.equal((await client.post("/api/v1/delete_cards", { ids: [approvedOriginal.id] })).status, 422);
   assert.equal((await originals(`id = ${approvedOriginal.id}`)).length, 1, "Rails deleted approved rows while leaving their images");
 
-  const [gold] = await queueTwo();
+  const [epic] = await queueTwo();
   fake.failNext("destroy");
-  const res = await client.post("/api/v1/delete_cards", { ids: [gold.id] });
+  const res = await client.post("/api/v1/delete_cards", { ids: [epic.id] });
   assert.equal(res.status, 502);
   assert.deepEqual(res.body.deleted, []);
-  assert.equal((await originals(`id = ${gold.id}`)).length, 1);
-  assert.ok(fake.assets.has(`23/Unapproved/${gold.api_id}`));
+  assert.equal((await originals(`id = ${epic.id}`)).length, 1);
+  assert.ok(fake.assets.has(`23/Unapproved/${epic.api_id}`));
 });

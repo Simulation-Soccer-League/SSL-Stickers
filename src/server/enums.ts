@@ -20,8 +20,14 @@ function defineValueEnum<const Values extends Record<string, number>>(values: Va
   };
 }
 
-export const CardType = defineEnum(["Bronze", "Silver", "Gold", "Diamond"] as const);
+// cardtype columns, listed from most common to rarest. The stored values are not in that order:
+// Common, Uncommon, Epic and Legendary keep the values of the former Bronze, Silver, Gold and
+// Diamond, and Rare was added later. Compare tiers by their position in names (cardTypeRank).
+export const CardType = defineValueEnum({ Common: 0, Uncommon: 1, Rare: 4, Epic: 2, Legendary: 3 } as const);
 export type CardTypeName = (typeof CardType.names)[number];
+
+// Position from most common (0) to rarest; -1 for a missing card type.
+export const cardTypeRank = (name: CardTypeName | null): number => (name === null ? -1 : CardType.names.indexOf(name));
 
 // users.status. 2 was "card_approver", retired on October 16, 2026 (migrated to moderator).
 export const UserStatus = defineValueEnum({ normal: 0, moderator: 1, admin: 3 } as const);

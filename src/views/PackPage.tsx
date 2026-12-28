@@ -40,10 +40,11 @@ const packLogo: React.CSSProperties = {
 };
 
 const rarityColors: Record<CardRarity, string> = {
-  Bronze: "#A97142",
-  Silver: "#C0C0C0",
-  Gold: "#FFD700",
-  Diamond: "#B9F2FF",
+  Common: "#A97142",
+  Uncommon: "#C0C0C0",
+  Rare: "#4C8DFF",
+  Epic: "#FFD700",
+  Legendary: "#B9F2FF",
 };
 
 interface RevealedCardProps {
@@ -191,6 +192,32 @@ function StickerThumbnail({ image, card, onClick }: StickerThumbnailProps) {
           }}
         >
           NEW STICKER
+        </Box>
+      )}
+      {card.variant && (
+        <Box
+          component="span"
+          sx={{
+            position: "absolute",
+            bottom: -11,
+            left: "50%",
+            transform: "translateX(-50%)",
+            maxWidth: "100%",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+            color: "#ffffff",
+            border: `2px solid ${rarityColor}`,
+            bgcolor: "#111827",
+            borderRadius: 1,
+            px: 0.75,
+            py: 0.25,
+            fontSize: "0.68rem",
+            fontWeight: 800,
+            lineHeight: 1.1,
+          }}
+        >
+          {card.variant}
         </Box>
       )}
     </motion.button>
